@@ -204,7 +204,10 @@ impl<'a> EquivalenceSearchData<'a> {
         propagated2: &[Literal],
         ds: &mut SubformulaReusableDS,
     ) -> bool {
-        self.is_implied(propagated1, n2, ds) && self.is_implied(propagated2, n1, ds)
+        self.model_counter.ddnnf().free_vars().involved_vars(n1)
+            == self.model_counter.ddnnf().free_vars().involved_vars(n2)
+            && self.is_implied(propagated1, n2, ds)
+            && self.is_implied(propagated2, n1, ds)
     }
 
     fn is_implied(
@@ -425,6 +428,41 @@ mod tests {
         let eq_finder = EquivalentNodesMerging::search(&model_counter, &cnf).unwrap();
         assert_eq!(
             vec![(3.into(), 4.into())],
+            eq_finder.equivalences().collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn test_equiv_claude() {
+        let ddnnf = DecisionDNNF::from_raw_data(
+            4,
+            vec![
+                Node::And(vec![0.into(), 1.into()]),
+                Node::Or(vec![2.into(), 3.into()]),
+                Node::Or(vec![3.into()]),
+                Node::True,
+            ],
+            vec![
+                Edge::from_raw_data(1.into(), vec![]),
+                Edge::from_raw_data(2.into(), vec![]),
+                Edge::from_raw_data(3.into(), vec![Literal::from(-1), Literal::from(2)]),
+                Edge::from_raw_data(3.into(), vec![Literal::from(1), Literal::from(-2)]),
+                Edge::from_raw_data(3.into(), vec![Literal::from(-3), Literal::from(4)]),
+                Edge::from_raw_data(3.into(), vec![Literal::from(3), Literal::from(-4)]),
+            ],
+        );
+        let cnf = CNFFormula::from_data(
+            4,
+            [1, 2, 3, 4]
+                .iter()
+                .map(|i| Literal::from(*i))
+                .collect::<Vec<_>>(),
+            vec![0, 2],
+        );
+        let model_counter = ModelCounter::new(&ddnnf, false);
+        let eq_finder = EquivalentNodesMerging::search(&model_counter, &cnf).unwrap();
+        assert_eq!(
+            vec![] as Vec<(NodeIndex, NodeIndex)>,
             eq_finder.equivalences().collect::<Vec<_>>(),
         );
     }

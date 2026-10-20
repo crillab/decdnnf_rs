@@ -16,7 +16,7 @@ const MASKS: [IntType; N_BITS] = {
 };
 
 /// A type dedicated to the registration of the variables involved at some points.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InvolvedVars {
     n_vars: usize,
     data: Vec<IntType>,

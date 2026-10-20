@@ -58,7 +58,7 @@ impl<'a> super::command::Command<'a> for Command {
         info!("starting formula reduction");
         let n_eq_children_removed = EquivalentNodesMerging::merge_equivalent_ancestors(&mut ddnnf);
         info!("removed {n_eq_children_removed} equivalent child nodes");
-        let model_counter = ModelCounter::new(&ddnnf, true);
+        let model_counter = ModelCounter::new(&ddnnf, false);
         let model_reducer = EquivalentNodesMerging::search(&model_counter, &cnf)?;
         model_reducer.replace_in_formula(&mut ddnnf);
         info!(

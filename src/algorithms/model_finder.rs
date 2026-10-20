@@ -79,11 +79,13 @@ impl<'a> ModelFinder<'a> {
             }
         }
         let mut model = Vec::with_capacity(self.ddnnf.n_vars());
+        let mut unsat_cache = vec![false; self.ddnnf.n_nodes()];
         if self.find_model_under_assumptions_from_node(
             NodeIndex::from(0),
             &mut model,
             &pos_assumptions,
             &neg_assumptions,
+            &mut unsat_cache,
         ) {
             if model.len() < self.ddnnf.n_vars() {
                 let mut involved = InvolvedVars::new(self.ddnnf.n_vars());
@@ -108,7 +110,11 @@ impl<'a> ModelFinder<'a> {
         model: &mut Vec<Literal>,
         pos_assumptions: &InvolvedVars,
         neg_assumptions: &InvolvedVars,
+        unsat_cache: &mut [bool],
     ) -> bool {
+        if unsat_cache[usize::from(from)] {
+            return false;
+        }
         match &self.ddnnf.nodes()[from] {
             Node::And(edge_indices) => {
                 for edge_index in edge_indices {
@@ -117,7 +123,9 @@ impl<'a> ModelFinder<'a> {
                         model,
                         pos_assumptions,
                         neg_assumptions,
+                        unsat_cache,
                     ) {
+                        unsat_cache[usize::from(from)] = true;
                         return false;
                     }
                 }
@@ -130,10 +138,12 @@ impl<'a> ModelFinder<'a> {
                         model,
                         pos_assumptions,
                         neg_assumptions,
+                        unsat_cache,
                     ) {
                         return true;
                     }
                 }
+                unsat_cache[usize::from(from)] = true;
                 false
             }
             Node::True => true,
@@ -147,6 +157,7 @@ impl<'a> ModelFinder<'a> {
         model: &mut Vec<Literal>,
         pos_assumptions: &InvolvedVars,
         neg_assumptions: &InvolvedVars,
+        unsat_cache: &mut [bool],
     ) -> bool {
         let old_model_len = model.len();
         let edge = &self.ddnnf.edges()[from];
@@ -163,6 +174,7 @@ impl<'a> ModelFinder<'a> {
             model,
             pos_assumptions,
             neg_assumptions,
+            unsat_cache,
         ) {
             true
         } else {

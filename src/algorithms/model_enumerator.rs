@@ -94,6 +94,7 @@ pub struct ModelEnumerator<'a> {
     has_model: bool,
     elude_free_vars: bool,
     assumptions: Option<Rc<Assumptions>>,
+    unsat_cache: Vec<bool>,
 }
 
 impl<'a> ModelEnumerator<'a> {
@@ -125,6 +126,7 @@ impl<'a> ModelEnumerator<'a> {
             has_model: true,
             elude_free_vars,
             assumptions: None,
+            unsat_cache: vec![false; ddnnf.n_nodes()],
         }
     }
 
@@ -140,6 +142,7 @@ impl<'a> ModelEnumerator<'a> {
         self.first_computed = false;
         self.model = vec![None; self.ddnnf.n_vars()];
         self.has_model = true;
+        self.unsat_cache = vec![false; n_nodes];
         for a in assumptions.as_slice() {
             self.model[a.var_index()] = Some(*a);
         }
@@ -148,7 +151,11 @@ impl<'a> ModelEnumerator<'a> {
             .free_vars()
             .apply_assumptions(&assumptions)
             .take();
-        self.assumptions = Some(assumptions);
+        if assumptions.as_slice().is_empty() {
+            self.assumptions = None;
+        } else {
+            self.assumptions = Some(assumptions);
+        }
         self.root_free_vars_assignment = root_free_vars;
         self.or_free_vars_assignments = or_free_vars;
         assert!(Self::update_model_with_propagations(
@@ -169,22 +176,7 @@ impl<'a> ModelEnumerator<'a> {
     /// Resets this enumerator as if it had just been created.
     #[allow(clippy::missing_panics_doc)]
     pub fn reset(&mut self) {
-        let n_nodes = self.ddnnf.nodes().as_slice().len();
-        self.or_edge_indices = vec![0; n_nodes];
-        let free_vars = self.ddnnf.free_vars();
-        self.or_free_vars_assignments = free_vars.or_free_vars().clone();
-        self.root_free_vars_assignment = free_vars.root_free_vars().to_vec();
-        self.first_computed = false;
-        let mut model = vec![None; self.ddnnf.n_vars()];
-        self.assumptions = None;
-        assert!(Self::update_model_with_propagations(
-            &mut model,
-            &self.root_free_vars_assignment,
-            self.elude_free_vars,
-            None,
-        ));
-        self.model = model;
-        self.has_model = true;
+        self.set_assumptions(Rc::new(Assumptions::new(self.ddnnf.n_vars(), vec![])));
     }
 
     /// Loads the model which the given id thanks to a [`DirectAccessEngine`].
@@ -382,6 +374,9 @@ impl<'a> ModelEnumerator<'a> {
 
     fn first_path_from(&mut self, from: NodeIndex) -> bool {
         self.or_edge_indices[usize::from(from)] = 0;
+        if self.unsat_cache[usize::from(from)] {
+            return false;
+        }
         match &self.ddnnf.nodes()[from] {
             Node::And(edges) => {
                 for edge_index in edges {
@@ -392,9 +387,11 @@ impl<'a> ModelEnumerator<'a> {
                         false,
                         self.assumptions.as_deref(),
                     ) {
+                        self.unsat_cache[usize::from(from)] = true;
                         return false;
                     }
                     if !self.first_path_from(edge.target()) {
+                        self.unsat_cache[usize::from(from)] = true;
                         return false;
                     }
                 }
@@ -407,6 +404,7 @@ impl<'a> ModelEnumerator<'a> {
                     }
                     self.or_edge_indices[usize::from(from)] += 1;
                 }
+                self.unsat_cache[usize::from(from)] = true;
                 false
             }
             Node::True => true,

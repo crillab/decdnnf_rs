@@ -130,6 +130,9 @@ impl DirectAccessEngine<'_> {
             Node::Or(edges) => {
                 for (i, edge) in edges.iter().enumerate() {
                     let edge = &self.model_counter.ddnnf().edges()[*edge];
+                    if self.is_in_contradiction_with_assumptions(edge.propagated()) {
+                        continue;
+                    }
                     let target = edge.target();
                     let child_n_models = self.model_counter.count_from(target);
                     let child_free_vars = self.or_free_vars.child_free_vars(usize::from(index), i);
@@ -158,6 +161,14 @@ impl DirectAccessEngine<'_> {
             Node::True => {}
             Node::False => unreachable!(),
         }
+    }
+
+    fn is_in_contradiction_with_assumptions(&self, literals: &[Literal]) -> bool {
+        self.model_counter.assumptions().is_some_and(|assumps| {
+            literals
+                .iter()
+                .any(|l| assumps[l.var_index()].is_some_and(|p| p != l.polarity()))
+        })
     }
 
     /// Returns the underlying [`DecisionDNNF`].
@@ -223,7 +234,10 @@ mod tests {
         }
         let engine = DirectAccessEngine::new(&model_counter);
         let actual_models = compute_models(&engine);
-        assert_eq!(expected_models_with_graphs, actual_models);
+        assert_eq!(
+            expected_models_with_graphs, actual_models,
+            "expected_models_with_graphs mismatch"
+        );
         let expected_partial_models_with_graphs = expected_partial_models
             .into_iter()
             .zip(expected_partial_graphs)
@@ -234,7 +248,10 @@ mod tests {
         }
         let engine = DirectAccessEngine::new(&path_counter);
         let actual_partial_models = compute_models(&engine);
-        assert_eq!(expected_partial_models_with_graphs, actual_partial_models);
+        assert_eq!(
+            expected_partial_models_with_graphs, actual_partial_models,
+            "expected_partial_models_with_graphs mismatch"
+        );
     }
 
     fn compute_models(engine: &DirectAccessEngine) -> Vec<(Vec<isize>, Vec<usize>)> {
@@ -457,6 +474,19 @@ mod tests {
             vec![vec![0, 0]],
             None,
             Some(Rc::new(Assumptions::new(2, vec![Literal::from(-2)]))),
+        );
+    }
+
+    #[test]
+    fn test_or_free_vars_with_assumptions_bis() {
+        assert_models_eq(
+            "o 1 0\nt 2 0\n1 2 -1 2 0\n1 2 1 0\n",
+            vec![vec![1, -2], vec![1, 2]],
+            vec![vec![1]],
+            vec![vec![1, 0], vec![1, 0]],
+            vec![vec![1, 0]],
+            None,
+            Some(Rc::new(Assumptions::new(2, vec![Literal::from(1)]))),
         );
     }
 

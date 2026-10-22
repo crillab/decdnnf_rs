@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use crate::{DirectAccessEngine, Literal, ModelCounter, OrderedDirectAccessEngine};
+use crate::{
+    DirectAccessEngine, Literal, ModelCounter, OrderedDirectAccessEngine, SemiringInteger,
+};
 use rug::{rand::RandState, Integer};
 use rustc_hash::FxHashMap;
 
@@ -41,7 +43,7 @@ type DirectAccessFnType<'a> = Box<dyn Fn(Integer) -> Vec<Option<Literal>> + 'a>;
 /// # print_some_models(&decdnnf_rs::D4Reader::default().read("t 1 0".as_bytes()).unwrap())
 /// ```
 pub struct ModelSampler<'a> {
-    model_counter: &'a ModelCounter<'a>,
+    model_counter: &'a ModelCounter<'a, SemiringInteger>,
     direct_access_engine: Option<DirectAccessFnType<'a>>,
     rand: RandState<'static>,
     n_samples: Integer,
@@ -61,9 +63,9 @@ impl<'a> ModelSampler<'a> {
     /// # Panics
     ///
     /// This function panics if the model counter is initialized to count partial models.
-    pub fn new(model_counter: &'a ModelCounter<'a>, n_samples: Integer) -> Self {
+    pub fn new(model_counter: &'a ModelCounter<'a, SemiringInteger>, n_samples: Integer) -> Self {
         assert!(!model_counter.partial_models());
-        let n_models = Integer::from(model_counter.global_count());
+        let n_models = model_counter.global_count().as_finite_integer();
         let init_n_samples = Integer::min(n_models, n_samples);
         Self {
             model_counter,
@@ -144,7 +146,9 @@ impl<'a> ModelSampler<'a> {
         if self.counter == self.n_samples {
             return None;
         }
-        let mut bound = Integer::from(self.model_counter.global_count() - &self.counter);
+        let mut bound = Integer::from(
+            self.model_counter.global_count().as_finite_integer_ref() - &self.counter,
+        );
         self.counter += 1;
         let rand_index = Integer::from(bound.random_below_ref(&mut self.rand));
         bound -= 1;

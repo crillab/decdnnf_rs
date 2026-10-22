@@ -44,14 +44,14 @@ where
     /// # Example
     ///
     /// ```
-    /// use decdnnf_rs::{DecisionDNNF, DecisionDNNFReader, D4Reader, ModelCounter};
+    /// use decdnnf_rs::{DecisionDNNF, DecisionDNNFReader, D4Reader, ModelCounter, SemiringInteger};
     /// use rug::Integer;
     ///
     /// fn load_decision_dnnf_and_model_count(str_ddnnf: &str) -> Result<(DecisionDNNF, Integer), String> {
     ///     let reader = D4Reader::default();
     ///     let ddnnf = reader.read(str_ddnnf.as_bytes()).map_err(|e| e.to_string())?;
-    ///     let counter = ModelCounter::new(&ddnnf, false);
-    ///     let n_models = counter.global_count().clone();
+    ///     let counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
+    ///     let n_models = counter.global_count().as_finite_integer();
     ///     Ok((ddnnf, n_models))
     /// }
     /// # load_decision_dnnf_and_model_count("t 1 0").unwrap();

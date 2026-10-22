@@ -13,6 +13,7 @@ pub use algorithms::OrphanFinder;
 pub use algorithms::ParallelModelEnumerator;
 
 mod core;
+pub use core::semiring;
 pub use core::Assumptions;
 pub use core::CNFFormula;
 pub use core::DecisionDNNF;
@@ -20,9 +21,12 @@ pub use core::Edge;
 pub use core::EdgeIndex;
 pub use core::FreeVariables;
 pub use core::Literal;
+pub use core::NaturalSemiring;
 pub use core::Node;
 pub use core::NodeIndex;
 pub use core::OrFreeVariables;
+pub use core::Semiring;
+pub use core::SemiringInteger;
 
 mod io;
 pub use io::BinaryReader;

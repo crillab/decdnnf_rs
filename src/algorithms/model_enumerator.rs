@@ -1,6 +1,7 @@
 use crate::{
     core::{EdgeIndex, Node, NodeIndex},
     Assumptions, DecisionDNNF, DirectAccessEngine, Literal, ModelCounter, OrFreeVariables,
+    SemiringInteger,
 };
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use rug::Integer;
@@ -590,12 +591,13 @@ impl<'a> ParallelModelEnumerator<'a> {
             .into_par_iter()
             .map_with(callback, |cb, _| {
                 let mut data = callback_data_init();
-                let mut model_counter = ModelCounter::new(ddnnf, elude_free_vars);
+                let mut model_counter =
+                    ModelCounter::<SemiringInteger>::new(ddnnf, elude_free_vars);
                 let thread_local_assumptions = cloned_assumptions.clone();
                 if let Some(a) = thread_local_assumptions {
                     model_counter.set_assumptions(Rc::new(a));
                 }
-                let n_models = model_counter.global_count();
+                let n_models = model_counter.global_count().as_finite_integer_ref();
                 let mut model_iterator = ModelEnumerator::new(ddnnf, elude_free_vars);
                 if let Some(a) = model_counter.assumptions().as_ref() {
                     model_iterator.set_assumptions(Rc::clone(a));

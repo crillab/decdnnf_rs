@@ -1,6 +1,6 @@
 use crate::{
     core::{Node, NodeIndex},
-    DecisionDNNF, Literal, ModelCounter, OrFreeVariables,
+    DecisionDNNF, Literal, ModelCounter, OrFreeVariables, SemiringInteger,
 };
 use rug::Integer;
 
@@ -10,7 +10,7 @@ use rug::Integer;
 /// This implies that, given the same formula, the order will remain the same with each call.
 /// However, it will change when considering an equivalent formula with a different structure.
 pub struct DirectAccessEngine<'a> {
-    model_counter: &'a ModelCounter<'a>,
+    model_counter: &'a ModelCounter<'a, SemiringInteger>,
     root_free_vars: Vec<Literal>,
     or_free_vars: OrFreeVariables,
 }
@@ -20,7 +20,7 @@ impl<'a> DirectAccessEngine<'a> {
     ///
     /// The formula under consideration is that of the model counter.
     #[must_use]
-    pub fn new(model_counter: &'a ModelCounter<'a>) -> Self {
+    pub fn new(model_counter: &'a ModelCounter<'a, SemiringInteger>) -> Self {
         let (root_free_vars, or_free_vars) = if let Some(assumptions) = model_counter.assumptions()
         {
             model_counter
@@ -43,7 +43,7 @@ impl DirectAccessEngine<'_> {
     /// Returns the number of models of the formula.
     #[must_use]
     pub fn n_models(&self) -> &Integer {
-        self.model_counter.global_count()
+        self.model_counter.global_count().as_finite_integer_ref()
     }
 
     /// Returns the model at the specified index.
@@ -51,7 +51,7 @@ impl DirectAccessEngine<'_> {
     /// In case there is less models than the index, [`None`] is returned.
     #[must_use]
     pub fn model(&self, mut n: Integer) -> Option<Vec<Option<Literal>>> {
-        if n >= *self.model_counter.global_count() {
+        if n >= self.model_counter.global_count().as_finite_integer() {
             return None;
         }
         let mut model = vec![None; self.model_counter.ddnnf().n_vars()];
@@ -78,7 +78,7 @@ impl DirectAccessEngine<'_> {
     /// For nodes that are not disjunctions, the selected child is always zero.
     #[must_use]
     pub fn model_with_graph(&self, mut n: Integer) -> Option<(Vec<Option<Literal>>, Vec<usize>)> {
-        if n >= *self.model_counter.global_count() {
+        if n >= self.model_counter.global_count().as_finite_integer() {
             return None;
         }
         let mut model = vec![None; self.model_counter.ddnnf().n_vars()];
@@ -122,7 +122,8 @@ impl DirectAccessEngine<'_> {
                         .iter()
                         .for_each(|p| model[p.var_index()] = Some(*p));
                     let target = edge.target();
-                    let mut child_n_models = self.model_counter.count_from(target).to_owned();
+                    let mut child_n_models =
+                        self.model_counter.count_from(target).as_finite_integer();
                     n.div_rem_mut(&mut child_n_models);
                     self.build_model_from(model, child_n_models, target, on_or_child_selection);
                 }
@@ -134,7 +135,10 @@ impl DirectAccessEngine<'_> {
                         continue;
                     }
                     let target = edge.target();
-                    let child_n_models = self.model_counter.count_from(target);
+                    let child_n_models = self
+                        .model_counter
+                        .count_from(target)
+                        .as_finite_integer_ref();
                     let child_free_vars = self.or_free_vars.child_free_vars(usize::from(index), i);
                     let total_child_n_models = if self.model_counter.partial_models() {
                         Integer::from(child_n_models)
@@ -179,7 +183,7 @@ impl DirectAccessEngine<'_> {
 
     /// Returns the underlying [`ModelCounter`].
     #[must_use]
-    pub fn model_counter(&self) -> &ModelCounter<'_> {
+    pub fn model_counter(&self) -> &ModelCounter<'_, SemiringInteger> {
         self.model_counter
     }
 }

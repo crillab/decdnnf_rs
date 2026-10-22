@@ -9,6 +9,7 @@ use decdnnf_rs::DirectAccessEngine;
 use decdnnf_rs::Literal;
 use decdnnf_rs::ModelCounter;
 use decdnnf_rs::OrderedDirectAccessEngine;
+use decdnnf_rs::SemiringInteger;
 use log::info;
 use rug::Integer;
 use std::rc::Rc;
@@ -52,14 +53,14 @@ impl<'a> super::command::Command<'a> for Command {
         let ddnnf = common::read_input_ddnnf(arg_matches)?;
         let index = Integer::from_str(arg_matches.value_of(ARG_INDEX).unwrap())
             .context("while parsing the model index")?;
-        let mut model_counter = ModelCounter::new(&ddnnf, false);
+        let mut model_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
         if let Some(a) = common::read_assumptions(&ddnnf, arg_matches)? {
             info!("user set {} assumptions", a.as_slice().len());
             model_counter.set_assumptions(Rc::new(a));
         } else {
             info!("user set 0 assumptions");
         }
-        let n_models = model_counter.global_count();
+        let n_models = model_counter.global_count().as_finite_integer_ref();
         info!("formula has {n_models} models");
         let mut model_writer = ModelWriter::new_locked(ddnnf.n_vars(), false, false);
         let engine = direct_access_engine(arg_matches, &model_counter);
@@ -79,7 +80,7 @@ pub(crate) fn arg_lexicographic_order<'a>() -> Arg<'a, 'a> {
 
 pub(crate) fn direct_access_engine<'a>(
     arg_matches: &ArgMatches<'_>,
-    model_counter: &'a ModelCounter,
+    model_counter: &'a ModelCounter<SemiringInteger>,
 ) -> Box<dyn Fn(Integer) -> Vec<Option<Literal>> + 'a> {
     if arg_matches.is_present(ARG_LEXICOGRAPHIC_ORDER) {
         let order = (1..=model_counter.ddnnf().n_vars())

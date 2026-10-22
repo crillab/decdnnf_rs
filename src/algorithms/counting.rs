@@ -1,11 +1,10 @@
 use crate::{
     core::{EdgeIndex, Node, NodeIndex},
-    Assumptions, DecisionDNNF, Literal,
+    semiring::{self, SemiringItemType},
+    Assumptions, DecisionDNNF, Literal, NaturalSemiring, Semiring,
 };
-use rug::Integer;
+use anyhow::{anyhow, Result};
 use std::{rc::Rc, sync::OnceLock};
-
-static INTEGER_ZERO: Integer = Integer::ZERO;
 
 /// A structure used to count the models of a [`DecisionDNNF`].
 ///
@@ -14,22 +13,30 @@ static INTEGER_ZERO: Integer = Integer::ZERO;
 /// # Example
 ///
 /// ```
-/// use decdnnf_rs::{DecisionDNNF, DecisionDNNFReader, ModelCounter};
+/// use decdnnf_rs::{DecisionDNNF, DecisionDNNFReader, ModelCounter, SemiringInteger};
 ///
 /// fn count_models(ddnnf: &DecisionDNNF) {
-///     let model_counter = ModelCounter::new(ddnnf, false);
-///     println!("the formula has {} models", model_counter.global_count());
+///     let model_counter = ModelCounter::<SemiringInteger>::new(ddnnf, false);
+///     println!("the formula has {} models", model_counter.global_count().as_finite_integer());
 /// }
 /// # count_models(&decdnnf_rs::D4Reader::default().read("t 1 0".as_bytes()).unwrap())
 /// ```
-pub struct ModelCounter<'a> {
+pub struct ModelCounter<'a, T>
+where
+    T: SemiringItemType,
+{
     ddnnf: &'a DecisionDNNF,
     assumptions: Option<Rc<Assumptions>>,
-    n_models: OnceLock<Vec<Option<Integer>>>,
+    n_models: OnceLock<Vec<Option<T>>>,
     partial_models: bool,
+    weights: Vec<Option<T>>,
+    semiring: Box<dyn Semiring<T>>,
 }
 
-impl<'a> ModelCounter<'a> {
+impl<'a, T> ModelCounter<'a, T>
+where
+    T: SemiringItemType,
+{
     /// Builds a new model counter given a formula.
     ///
     /// This function can both count the number of full models (the number of interpretations that satisfy the formula)
@@ -43,6 +50,8 @@ impl<'a> ModelCounter<'a> {
             assumptions: None,
             n_models: OnceLock::new(),
             partial_models,
+            weights: vec![None; ddnnf.n_vars() << 1],
+            semiring: Box::new(NaturalSemiring),
         }
     }
 
@@ -63,33 +72,74 @@ impl<'a> ModelCounter<'a> {
         self.assumptions.as_ref().map(Rc::clone)
     }
 
-    fn get_or_compute_n_models(&self) -> &[Option<Integer>] {
+    /// Sets the semiring used to compute the number of models.
+    ///
+    /// By default, the [`NaturalSemiring`] is used. A different semiring can be
+    /// provided to compute other quantities over the decision-DNNF.
+    ///
+    /// # Errors
+    ///
+    /// This method returns an error if the counter was created to count partial
+    /// models, in which case the semiring cannot be changed.
+    pub fn set_semiring(&mut self, semiring: Box<dyn Semiring<T>>) -> Result<()> {
+        if self.partial_models {
+            return Err(anyhow!(
+                "cannot change the semiring when counting partial models"
+            ));
+        }
+        self.semiring = semiring;
+        Ok(())
+    }
+
+    /// Sets the weights of the literals.
+    ///
+    /// The weights are given as a vector indexed by the internal representation
+    /// of the literals, whose length must be twice the number of variables.
+    /// Each entry is an optional weight; a `None` weight falls back to the
+    /// product identity of the semiring.
+    ///
+    /// # Errors
+    ///
+    /// This method returns an error if the counter was created to count partial
+    /// models, in which case weights cannot be set.
+    pub fn set_weights(&mut self, weights: Vec<Option<T>>) -> Result<()> {
+        if self.partial_models {
+            return Err(anyhow!(
+                "cannot change set weights when counting partial models"
+            ));
+        }
+        self.weights = weights;
+        Ok(())
+    }
+
+    fn get_or_compute_n_models(&self) -> &[Option<T>] {
         self.n_models.get_or_init(|| {
-            let (n_root_free_vars, or_children_free_vars_len) = self.free_vars_params();
+            let (root_free_vars_weight, or_children_free_vars_weights) = self.free_vars_params();
             let mut n_models = vec![None; self.ddnnf.nodes().as_slice().len()];
             compute_models_from(
                 self.ddnnf,
-                n_root_free_vars,
-                &or_children_free_vars_len,
+                &root_free_vars_weight,
+                &or_children_free_vars_weights,
                 NodeIndex::from(0),
                 &mut n_models,
+                self.semiring.as_ref(),
                 self.assumptions.as_deref(),
             );
             n_models
         })
     }
 
-    fn free_vars_params(&self) -> (usize, Vec<Vec<usize>>) {
+    fn free_vars_params(&self) -> (T, Vec<Vec<T>>) {
         if self.partial_models {
             (
-                0,
+                T::one(),
                 self.ddnnf
                     .nodes()
                     .as_slice()
                     .iter()
                     .map(|n| {
                         if let Node::Or(children) = n {
-                            vec![0; children.len()]
+                            vec![T::one(); children.len()]
                         } else {
                             vec![]
                         }
@@ -98,44 +148,47 @@ impl<'a> ModelCounter<'a> {
             )
         } else {
             let free_variables = self.ddnnf.free_vars();
-            if let Some(assumps) = &self.assumptions {
-                let n_free_vars = |lits: &[Literal]| {
+            let product_identity = self.semiring.product_identity();
+            let free_vars_weight = |lits: &[Literal]| {
+                semiring::iter_product(
+                    self.semiring.as_ref(),
                     lits.iter()
-                        .filter(|l| assumps[l.var_index()].is_none())
-                        .count()
-                };
-                (
-                    n_free_vars(free_variables.root_free_vars()),
-                    (0..self.ddnnf.n_nodes())
-                        .map(|i| {
-                            free_variables
-                                .or_free_vars()
-                                .iter_child_free_vars(i)
-                                .map(n_free_vars)
-                                .collect::<Vec<_>>()
+                        .filter(|l| {
+                            self.assumptions
+                                .as_ref()
+                                .map_or(true, |assumps| assumps[l.var_index()].is_none())
                         })
-                        .collect::<Vec<_>>(),
+                        .map(|l| {
+                            self.semiring.sum(
+                                self.weights[l.into_usize()]
+                                    .as_ref()
+                                    .unwrap_or(&product_identity),
+                                self.weights[l.flip().into_usize()]
+                                    .as_ref()
+                                    .unwrap_or(&product_identity),
+                            )
+                        }),
                 )
-            } else {
-                (
-                    free_variables.root_free_vars().len(),
-                    (0..self.ddnnf.n_nodes())
-                        .map(|i| {
-                            free_variables
-                                .or_free_vars()
-                                .iter_child_free_vars_lengths(i)
-                                .collect::<Vec<_>>()
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            }
+            };
+            (
+                free_vars_weight(free_variables.root_free_vars()),
+                (0..self.ddnnf.n_nodes())
+                    .map(|i| {
+                        free_variables
+                            .or_free_vars()
+                            .iter_child_free_vars(i)
+                            .map(&free_vars_weight)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>(),
+            )
         }
     }
 
     /// Returns the number of elements counted in the entire formula.
     #[must_use]
     #[allow(clippy::missing_panics_doc)]
-    pub fn global_count(&self) -> &Integer {
+    pub fn global_count(&self) -> &T {
         self.get_or_compute_n_models()[0].as_ref().unwrap()
     }
 
@@ -151,7 +204,7 @@ impl<'a> ModelCounter<'a> {
     ///
     /// This function panics if the provided node index is greater than or equal to the number of nodes in the formula.
     #[must_use]
-    pub fn count_from(&self, index: NodeIndex) -> &Integer {
+    pub fn count_from(&self, index: NodeIndex) -> &T {
         self.get_or_compute_n_models()[usize::from(index)]
             .as_ref()
             .unwrap()
@@ -164,14 +217,17 @@ impl<'a> ModelCounter<'a> {
     }
 }
 
-fn compute_models_from<'a>(
+fn compute_models_from<'a, T>(
     ddnnf: &'a DecisionDNNF,
-    n_root_free_vars: usize,
-    or_children_free_vars_len: &[Vec<usize>],
+    root_free_vars_weight: &T,
+    or_children_free_vars_weights: &[Vec<T>],
     index: NodeIndex,
-    n_models: &mut [Option<Integer>],
+    n_models: &mut [Option<T>],
+    semiring: &dyn Semiring<T>,
     assumptions: Option<&Assumptions>,
-) {
+) where
+    T: SemiringItemType,
+{
     if n_models[usize::from(index)].is_some() {
         return;
     }
@@ -196,34 +252,40 @@ fn compute_models_from<'a>(
         let target = ddnnf.edges()[e].target();
         compute_models_from(
             ddnnf,
-            n_root_free_vars,
-            or_children_free_vars_len,
+            root_free_vars_weight,
+            or_children_free_vars_weights,
             target,
             n_models,
+            semiring,
             assumptions,
         );
     }
+    let sum_identity = semiring.sum_identity();
     let iter_for_children = |c: &'a Vec<EdgeIndex>| {
-        c.iter().map(|e| {
+        c.iter().map(|e| -> &T {
             if in_contradiction_with_assumptions(*e) {
-                return &INTEGER_ZERO;
+                return &sum_identity as &T;
             }
             n_models[usize::from(ddnnf.edges()[*e].target())]
                 .as_ref()
-                .unwrap()
+                .unwrap() as &T
         })
     };
     let mut n = match &ddnnf.nodes()[index] {
-        Node::And(edge_indices) => iter_for_children(edge_indices).product(),
-        Node::Or(edge_indices) => iter_for_children(edge_indices)
-            .zip(or_children_free_vars_len[usize::from(index)].iter())
-            .map(|(n, w)| n.clone() << w)
-            .sum(),
-        Node::True => Integer::ONE.clone(),
-        Node::False => Integer::ZERO,
+        Node::And(edge_indices) => {
+            semiring::iter_product_by_ref(semiring, iter_for_children(edge_indices))
+        }
+        Node::Or(edge_indices) => semiring::iter_sum(
+            semiring,
+            iter_for_children(edge_indices)
+                .zip(or_children_free_vars_weights[usize::from(index)].iter()) // TODO
+                .map(|(n, w)| semiring.product(n, w)),
+        ),
+        Node::True => semiring.product_identity(),
+        Node::False => semiring.sum_identity(),
     };
     if index == NodeIndex::from(0) {
-        n <<= n_root_free_vars;
+        n = semiring.product(&n, root_free_vars_weight);
     }
     n_models[usize::from(index)] = Some(n);
 }
@@ -231,7 +293,7 @@ fn compute_models_from<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{D4Reader, DecisionDNNFReader};
+    use crate::{D4Reader, DecisionDNNFReader, SemiringInteger};
 
     fn assert_counts(
         instance: &str,
@@ -265,21 +327,27 @@ mod tests {
                 v.iter().map(|i| Literal::from(*i)).collect::<Vec<_>>(),
             ))
         });
-        let mut model_counter = ModelCounter::new(&ddnnf, false);
+        let mut model_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
         if let Some(assumps) = &assumptions {
             model_counter.set_assumptions(Rc::clone(assumps));
         }
         assert_eq!(
             expected_model_count,
-            model_counter.global_count().to_usize_wrapping()
+            model_counter
+                .global_count()
+                .as_finite_integer()
+                .to_usize_wrapping()
         );
-        let mut path_counter = ModelCounter::new(&ddnnf, true);
+        let mut path_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, true);
         if let Some(assumps) = &assumptions {
             path_counter.set_assumptions(Rc::clone(assumps));
         }
         assert_eq!(
             expected_path_count,
-            path_counter.global_count().to_usize_wrapping()
+            path_counter
+                .global_count()
+                .as_finite_integer()
+                .to_usize_wrapping()
         );
     }
 

@@ -1,6 +1,6 @@
 use crate::{
     core::{Node, NodeIndex, SubformulaReusableDS},
-    CNFFormula, DecisionDNNF, Literal, ModelCounter, ModelFinder,
+    CNFFormula, DecisionDNNF, Literal, ModelCounter, ModelFinder, SemiringInteger,
 };
 use anyhow::{anyhow, Context, Result};
 use rug::Integer;
@@ -64,7 +64,7 @@ impl EquivalentNodesMerging {
     /// This object is intended to be used on formulas in which there is no equivalencies between ancestors, i.e. there is no conjunction or disjunction node with a single edge on which there is no propagated literals.
     /// If it is not the case, an error is returned.
     /// If you are ensure this property holds, you can remove such equivalences thanks to the [`EquivalentNodesMerging::merge_equivalent_ancestors`] function.
-    pub fn search(model_counter: &ModelCounter, cnf: &CNFFormula) -> Result<Self> {
+    pub fn search(model_counter: &ModelCounter<SemiringInteger>, cnf: &CNFFormula) -> Result<Self> {
         let mut eq_search_data = EquivalenceSearchData::new(model_counter, cnf);
         let mut subformula_reusable_ds = SubformulaReusableDS::new();
         eq_search_data
@@ -108,7 +108,7 @@ type NodeData<'a> = (&'a Integer, u64);
 type NodeDataMap<'a> = FxHashMap<NodeData<'a>, Vec<(NodeIndex, Vec<Literal>)>>;
 
 struct EquivalenceSearchData<'a> {
-    model_counter: &'a ModelCounter<'a>,
+    model_counter: &'a ModelCounter<'a, SemiringInteger>,
     cnf: &'a CNFFormula,
     equivalences: Vec<Option<NodeIndex>>,
     has_equivalence: Vec<NodeIndex>,
@@ -118,7 +118,7 @@ struct EquivalenceSearchData<'a> {
 }
 
 impl<'a> EquivalenceSearchData<'a> {
-    fn new(model_counter: &'a ModelCounter, cnf: &'a CNFFormula) -> Self {
+    fn new(model_counter: &'a ModelCounter<SemiringInteger>, cnf: &'a CNFFormula) -> Self {
         let n_nodes = model_counter.ddnnf().n_nodes();
         Self {
             model_counter,
@@ -148,7 +148,10 @@ impl<'a> EquivalenceSearchData<'a> {
         let ddnnf = self.model_counter.ddnnf();
         match &ddnnf.nodes()[node_index] {
             Node::And(children_indices) | Node::Or(children_indices) => {
-                let model_count = self.model_counter.count_from(node_index);
+                let model_count = self
+                    .model_counter
+                    .count_from(node_index)
+                    .as_finite_integer_ref();
                 let mut hasher = FxHasher::default();
                 for int_data in ddnnf.free_vars().involved_vars(node_index).data() {
                     int_data.hash(&mut hasher);

@@ -2,7 +2,7 @@ use super::{cli_manager, common};
 use crate::app::model_writer::ModelWriter;
 use anyhow::Context;
 use clap::{App, AppSettings, Arg, ArgMatches, SubCommand};
-use decdnnf_rs::{ModelCounter, ModelSampler};
+use decdnnf_rs::{ModelCounter, ModelSampler, SemiringInteger};
 use log::info;
 use rug::{rand::RandState, Integer};
 use std::{
@@ -69,14 +69,14 @@ impl<'a> super::command::Command<'a> for Command {
         };
         info!("random seed is {seed}");
         let ddnnf = common::read_input_ddnnf(arg_matches)?;
-        let mut model_counter = ModelCounter::new(&ddnnf, false);
+        let mut model_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
         if let Some(a) = common::read_assumptions(&ddnnf, arg_matches)? {
             info!("user set {} assumptions", a.as_slice().len());
             model_counter.set_assumptions(Rc::new(a));
         } else {
             info!("user set 0 assumptions");
         }
-        let n_models = model_counter.global_count();
+        let n_models = model_counter.global_count().as_finite_integer_ref();
         info!("formula has {n_models} models");
         let n_samples = if let Some(str_n) = arg_matches.value_of(ARG_LIMIT) {
             Integer::from_str(str_n)

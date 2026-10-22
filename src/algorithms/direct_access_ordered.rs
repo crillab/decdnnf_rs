@@ -1,5 +1,5 @@
 use super::ModelCounter;
-use crate::{Assumptions, DecisionDNNF, Literal};
+use crate::{Assumptions, DecisionDNNF, Literal, SemiringInteger};
 use anyhow::{anyhow, Result};
 use rug::Integer;
 use std::{cell::RefCell, rc::Rc};
@@ -57,18 +57,20 @@ impl<'a> OrderedDirectAccessEngine<'a> {
     #[allow(clippy::missing_panics_doc)]
     pub fn model(&self, mut n: Integer) -> Option<Vec<Literal>> {
         if self.global_n_models.borrow().is_none() {
-            let mut model_counter = ModelCounter::new(self.ddnnf, false);
+            let mut model_counter = ModelCounter::<SemiringInteger>::new(self.ddnnf, false);
             if let Some(a) = &self.assumptions {
                 model_counter.set_assumptions(Rc::clone(a));
             }
-            *self.global_n_models.borrow_mut() = Some(Integer::from(model_counter.global_count()));
+            *self.global_n_models.borrow_mut() = Some(Integer::from(
+                model_counter.global_count().as_finite_integer_ref(),
+            ));
         }
         if &n >= self.global_n_models.borrow().as_ref().unwrap() {
             return None;
         }
         let n_vars = self.ddnnf.n_vars();
         let mut model = Vec::with_capacity(n_vars);
-        let mut model_counter = ModelCounter::new(self.ddnnf, false);
+        let mut model_counter = ModelCounter::<SemiringInteger>::new(self.ddnnf, false);
         while model.len() != n_vars {
             let mut new_lit = self.order[model.len()];
             if let Some(a) = &self.assumptions {
@@ -86,7 +88,7 @@ impl<'a> OrderedDirectAccessEngine<'a> {
                 mc_assumptions.union(a);
             }
             model_counter.set_assumptions(Rc::new(mc_assumptions));
-            let current_n_models = model_counter.global_count();
+            let current_n_models = model_counter.global_count().as_finite_integer_ref();
             if &n >= current_n_models {
                 let popped = model.pop().unwrap();
                 model.push(popped.flip());
@@ -111,10 +113,10 @@ mod tests {
     fn compute_models_ordered(ddnnf: &DecisionDNNF, order: &[isize]) -> Vec<Vec<isize>> {
         let lit_order = order.iter().map(|i| Literal::from(*i)).collect::<Vec<_>>();
         let engine = OrderedDirectAccessEngine::new(ddnnf, lit_order).unwrap();
-        let model_counter = ModelCounter::new(engine.ddnnf(), false);
+        let model_counter = ModelCounter::<SemiringInteger>::new(engine.ddnnf(), false);
         let n_models = model_counter.global_count();
-        let mut actual = Vec::with_capacity(n_models.to_usize_wrapping());
-        for i in 0..n_models.to_usize_wrapping() {
+        let mut actual = Vec::with_capacity(n_models.as_finite_integer().to_usize_wrapping());
+        for i in 0..n_models.as_finite_integer().to_usize_wrapping() {
             let m = engine.model(i.into()).unwrap();
             actual.push(m.iter().map(|l| isize::from(*l)).collect());
         }

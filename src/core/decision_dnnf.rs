@@ -27,7 +27,7 @@ use std::{
 /// assert!(!l.flip().polarity());
 /// assert_eq!("1", format!("{l}"));
 /// ```
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash)]
 pub struct Literal(usize);
 
 impl Literal {

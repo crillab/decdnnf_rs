@@ -12,6 +12,8 @@ pub use d4_format::Writer as D4Writer;
 mod dimacs_cnf_format;
 pub use dimacs_cnf_format::Reader as DimacsCNFReader;
 
+mod semiring;
+
 mod smart_reader;
 pub use smart_reader::SmartReader;
 

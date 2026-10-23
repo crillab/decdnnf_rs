@@ -43,6 +43,8 @@ log = "0.4.20"
 rayon = "1.10"
 rug = "1.22"
 rustc-hash = "1.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 sysinfo = "0.30"
 
 [dev-dependencies]

@@ -21,6 +21,6 @@ mod involved_vars;
 pub(crate) use involved_vars::InvolvedVars;
 
 pub mod semiring;
-pub use semiring::NaturalSemiring;
+pub use semiring::Monoid;
 pub use semiring::Semiring;
 pub use semiring::SemiringInteger;

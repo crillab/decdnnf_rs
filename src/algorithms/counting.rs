@@ -1,7 +1,7 @@
 use crate::{
     core::{EdgeIndex, Node, NodeIndex},
     semiring::{self, SemiringItemType},
-    Assumptions, DecisionDNNF, Literal, NaturalSemiring, Semiring,
+    Assumptions, DecisionDNNF, Literal, Semiring,
 };
 use anyhow::{anyhow, Result};
 use std::{rc::Rc, sync::OnceLock};
@@ -30,7 +30,7 @@ where
     n_models: OnceLock<Vec<Option<T>>>,
     partial_models: bool,
     weights: Vec<Option<T>>,
-    semiring: Box<dyn Semiring<T>>,
+    semiring: Semiring<T>,
 }
 
 impl<'a, T> ModelCounter<'a, T>
@@ -51,7 +51,7 @@ where
             n_models: OnceLock::new(),
             partial_models,
             weights: vec![None; ddnnf.n_vars() << 1],
-            semiring: Box::new(NaturalSemiring),
+            semiring: semiring::counting_semiring(),
         }
     }
 
@@ -74,14 +74,15 @@ where
 
     /// Sets the semiring used to compute the number of models.
     ///
-    /// By default, the [`NaturalSemiring`] is used. A different semiring can be
-    /// provided to compute other quantities over the decision-DNNF.
+    /// By default, the [`counting_semiring`](semiring::counting_semiring) is
+    /// used. A different semiring can be provided to compute other quantities
+    /// over the decision-DNNF.
     ///
     /// # Errors
     ///
     /// This method returns an error if the counter was created to count partial
     /// models, in which case the semiring cannot be changed.
-    pub fn set_semiring(&mut self, semiring: Box<dyn Semiring<T>>) -> Result<()> {
+    pub fn set_semiring(&mut self, semiring: Semiring<T>) -> Result<()> {
         if self.partial_models {
             return Err(anyhow!(
                 "cannot change the semiring when counting partial models"
@@ -122,7 +123,7 @@ where
                 &or_children_free_vars_weights,
                 NodeIndex::from(0),
                 &mut n_models,
-                self.semiring.as_ref(),
+                &self.semiring,
                 self.assumptions.as_deref(),
             );
             n_models
@@ -151,7 +152,7 @@ where
             let product_identity = self.semiring.product_identity();
             let free_vars_weight = |lits: &[Literal]| {
                 semiring::iter_product(
-                    self.semiring.as_ref(),
+                    &self.semiring,
                     lits.iter()
                         .filter(|l| {
                             self.assumptions
@@ -223,7 +224,7 @@ fn compute_models_from<'a, T>(
     or_children_free_vars_weights: &[Vec<T>],
     index: NodeIndex,
     n_models: &mut [Option<T>],
-    semiring: &dyn Semiring<T>,
+    semiring: &Semiring<T>,
     assumptions: Option<&Assumptions>,
 ) where
     T: SemiringItemType,

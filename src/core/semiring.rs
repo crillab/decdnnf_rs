@@ -8,16 +8,21 @@
 //! The operations are generic over the type of the values being combined,
 //! described by the [`SemiringItemType`] trait. For convenience this module
 //! provides [`SemiringInteger`], an integer type extended with negative and
-//! positive infinities, which can be used with a semiring such as the
-//! [`NaturalSemiring`].
+//! positive infinities, which can be used with a semiring such as the one
+//! built by [`counting_semiring`].
 
-use rug::Integer;
-use std::ops::{Add, Mul};
+use anyhow::anyhow;
+use rug::{float::Special, Float, Integer};
+use std::{
+    fmt::Debug,
+    marker::PhantomData,
+    ops::{Add, Mul},
+};
 
 /// An algebraic structure providing the operations needed to evaluate a
 /// decision-DNNF.
 ///
-/// The trait abstracts over two binary operations, together with their
+/// The struct abstracts over two binary operations, together with their
 /// identity elements, acting on values of an item type `T`:
 ///
 /// * [`sum`](Semiring::sum), with identity
@@ -30,21 +35,47 @@ use std::ops::{Add, Mul};
 /// Implementations must satisfy the usual semiring axioms (associativity and
 /// commutativity of `sum`, distributivity of `product` over `sum`, and the
 /// identity laws).
-pub trait Semiring<T>
+pub struct Semiring<T>
 where
     T: SemiringItemType,
 {
+    _t: PhantomData<T>,
+    sum: Monoid,
+    product: Monoid,
+}
+
+impl<T> Semiring<T>
+where
+    T: SemiringItemType,
+{
+    /// Creates a new semiring given its two monoids.
+    pub fn new(sum: Monoid, product: Monoid) -> Self {
+        Self {
+            _t: PhantomData,
+            sum,
+            product,
+        }
+    }
+
     /// Combines two values using the sum operation.
-    fn sum(&self, a: &T, b: &T) -> T;
+    pub fn sum(&self, a: &T, b: &T) -> T {
+        self.sum.op(a, b)
+    }
 
     /// Returns the identity element for [`sum`](Semiring::sum).
-    fn sum_identity(&self) -> T;
+    pub fn sum_identity(&self) -> T {
+        self.sum.neutral()
+    }
 
     /// Combines two values using the product operation.
-    fn product(&self, a: &T, b: &T) -> T;
+    pub fn product(&self, a: &T, b: &T) -> T {
+        self.product.op(a, b)
+    }
 
     /// Returns the identity element for [`product`](Semiring::product).
-    fn product_identity(&self) -> T;
+    pub fn product_identity(&self) -> T {
+        self.product.neutral()
+    }
 }
 
 /// Reduces an owned iterator of values to a single value using the sum
@@ -52,7 +83,7 @@ where
 ///
 /// Starts from the sum identity and folds the items left to right. Returns the
 /// sum identity if the iterator is empty.
-pub fn iter_sum<I, T>(semiring: &dyn Semiring<T>, iter: I) -> T
+pub fn iter_sum<I, T>(semiring: &Semiring<T>, iter: I) -> T
 where
     I: IntoIterator<Item = T>,
     T: SemiringItemType,
@@ -68,7 +99,7 @@ where
 /// operation of the given semiring.
 ///
 /// Behaves like [`iter_sum`] but borrows the items instead of taking ownership.
-pub fn iter_sum_by_ref<'a, I, T>(semiring: &dyn Semiring<T>, iter: I) -> T
+pub fn iter_sum_by_ref<'a, I, T>(semiring: &Semiring<T>, iter: I) -> T
 where
     I: IntoIterator<Item = &'a T>,
     T: SemiringItemType,
@@ -86,7 +117,7 @@ where
 ///
 /// Starts from the product identity and folds the items left to right. Returns
 /// the product identity if the iterator is empty.
-pub fn iter_product<I, T>(semiring: &dyn Semiring<T>, iter: I) -> T
+pub fn iter_product<I, T>(semiring: &Semiring<T>, iter: I) -> T
 where
     I: IntoIterator<Item = T>,
     T: SemiringItemType,
@@ -103,7 +134,7 @@ where
 ///
 /// Behaves like [`iter_product`] but borrows the items instead of taking
 /// ownership.
-pub fn iter_product_by_ref<'a, I, T>(semiring: &dyn Semiring<T>, iter: I) -> T
+pub fn iter_product_by_ref<'a, I, T>(semiring: &Semiring<T>, iter: I) -> T
 where
     I: IntoIterator<Item = &'a T>,
     T: SemiringItemType,
@@ -122,47 +153,132 @@ where
 /// multiplication, and the identities are `T::zero()` and `T::one()`
 /// respectively. Evaluating a decision-DNNF over this semiring counts the
 /// number of satisfying assignments (models) of the represented formula.
-#[derive(Default)]
-pub struct NaturalSemiring;
-
-impl<T> Semiring<T> for NaturalSemiring
+pub fn counting_semiring<T>() -> Semiring<T>
 where
     T: SemiringItemType,
 {
-    fn sum(&self, a: &T, b: &T) -> T {
-        T::sum(a, b)
+    Semiring {
+        _t: PhantomData,
+        sum: Monoid::Sum,
+        product: Monoid::Product,
+    }
+}
+
+/// A monoid, used to describe one of the two operations of a [`Semiring`].
+///
+/// A [`Semiring`] is built from a pair of monoids: one for the *sum*
+/// operation and one for the *product* operation. Each monoid provides a
+/// binary operation [`op`](Monoid::op) together with its identity element
+/// [`neutral`](Monoid::neutral), which is used as the operation's
+/// `sum_identity` or `product_identity` respectively.
+///
+/// The variants select which operation of the [`SemiringItemType`] the monoid
+/// uses:
+///
+/// * [`Sum`](Monoid::Sum), with neutral `T::zero()`, is used for additions.
+/// * [`Product`](Monoid::Product), with neutral `T::one()`, is used for
+///   multiplications.
+/// * [`Min`](Monoid::Min), with neutral `T::plus_infinity()`, takes the
+///   minimum of two values.
+/// * [`Max`](Monoid::Max), with neutral `T::minus_infinity()`, takes the
+///   maximum of two values.
+///
+/// The [`Min`](Monoid::Min) and [`Max`](Monoid::Max) monoids make it possible
+/// to build semirings that compute quantities such as the minimum or maximum
+/// weight of a model instead of counting them.
+#[derive(Clone)]
+pub enum Monoid {
+    /// Sums two values.
+    Sum,
+    /// Multiplies two values.
+    Product,
+    /// Takes the minimum of two values.
+    Min,
+    /// Takes the maximum of two values.
+    Max,
+}
+
+impl Monoid {
+    /// Combines two values using this monoid's binary operation.
+    pub fn op<T>(&self, a: &T, b: &T) -> T
+    where
+        T: SemiringItemType,
+    {
+        match self {
+            Monoid::Sum => T::sum(a, b),
+            Monoid::Product => T::product(a, b),
+            Monoid::Min => T::min(a, b),
+            Monoid::Max => T::max(a, b),
+        }
     }
 
-    fn sum_identity(&self) -> T {
-        T::zero()
+    /// Returns the identity element of this monoid's binary operation.
+    pub fn neutral<T>(&self) -> T
+    where
+        T: SemiringItemType,
+    {
+        match self {
+            Monoid::Sum => T::zero(),
+            Monoid::Product => T::one(),
+            Monoid::Min => T::plus_infinity(),
+            Monoid::Max => T::minus_infinity(),
+        }
     }
+}
 
-    fn product(&self, a: &T, b: &T) -> T {
-        T::product(a, b)
-    }
+impl TryFrom<&str> for Monoid {
+    type Error = anyhow::Error;
 
-    fn product_identity(&self) -> T {
-        T::one()
+    /// Parses a monoid from a string.
+    ///
+    /// Accepts `"+"` or `"sum"` for [`Sum`](Monoid::Sum), `"*"` or
+    /// `"product"` for [`Product`](Monoid::Product), `"min"` for
+    /// [`Min`](Monoid::Min) and `"max"` for [`Max`](Monoid::Max).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the string does not match any of the recognised
+    /// monoids.
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "+" | "sum" => Ok(Monoid::Sum),
+            "*" | "product" => Ok(Monoid::Product),
+            "min" => Ok(Monoid::Min),
+            "max" => Ok(Monoid::Max),
+            _ => Err(anyhow!(r#"unknown operator "{value}""#)),
+        }
     }
 }
 
 /// The operations that the item type of a [`Semiring`] must support.
 ///
 /// An item type provides the two binary operations (sum and product) together
-/// with their identity elements. The [`NaturalSemiring`] delegates to these
+/// with their identity elements. The [`counting_semiring`] delegates to these
 /// operations, so any type implementing this trait can be used to count models.
-pub trait SemiringItemType: std::fmt::Debug + Clone {
+pub trait SemiringItemType: Debug + Clone {
     /// Combines two values using the sum operation.
     fn sum(a: &Self, b: &Self) -> Self;
 
     /// Combines two values using the product operation.
     fn product(a: &Self, b: &Self) -> Self;
 
-    /// Returns the identity element for the sum operation.
+    /// Combines two values using the max operation.
+    fn max(a: &Self, b: &Self) -> Self;
+
+    /// Combines two values using the min operation.
+    fn min(a: &Self, b: &Self) -> Self;
+
+    /// Returns the value zero.
     fn zero() -> Self;
 
-    /// Returns the identity element for the product operation.
+    /// Returns the value one.
     fn one() -> Self;
+
+    /// Returns the value +infinity.
+    fn plus_infinity() -> Self;
+
+    /// Returns the value -infinity.
+    fn minus_infinity() -> Self;
 }
 
 /// An integer value extended with negative and positive infinities.
@@ -170,14 +286,20 @@ pub trait SemiringItemType: std::fmt::Debug + Clone {
 /// This type represents the value `-∞`, a finite [`Integer`], or `+∞`. It is
 /// intended to be used as the item type of a semiring, for example to count
 /// models over values that may grow unboundedly or be infinite.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SemiringInteger {
     /// Negative infinity.
-    MinInfinity,
+    MinusInfinity,
     /// A finite integer value.
     Integer(Integer),
     /// Positive infinity.
-    MaxInfinity,
+    PlusInfinity,
+}
+
+impl From<Integer> for SemiringInteger {
+    fn from(value: Integer) -> Self {
+        Self::Integer(value)
+    }
 }
 
 impl Add for &SemiringInteger {
@@ -185,17 +307,17 @@ impl Add for &SemiringInteger {
 
     fn add(self, rhs: Self) -> Self::Output {
         match self {
-            SemiringInteger::MinInfinity => match rhs {
-                SemiringInteger::MinInfinity | SemiringInteger::Integer(_) => self.clone(),
-                SemiringInteger::MaxInfinity => panic!(),
+            SemiringInteger::MinusInfinity => match rhs {
+                SemiringInteger::MinusInfinity | SemiringInteger::Integer(_) => self.clone(),
+                SemiringInteger::PlusInfinity => panic!(),
             },
             SemiringInteger::Integer(i0) => match rhs {
-                SemiringInteger::MinInfinity | SemiringInteger::MaxInfinity => rhs.clone(),
+                SemiringInteger::MinusInfinity | SemiringInteger::PlusInfinity => rhs.clone(),
                 SemiringInteger::Integer(i1) => SemiringInteger::Integer((i0 + i1).into()),
             },
-            SemiringInteger::MaxInfinity => match rhs {
-                SemiringInteger::MinInfinity => panic!(),
-                SemiringInteger::Integer(_) | SemiringInteger::MaxInfinity => self.clone(),
+            SemiringInteger::PlusInfinity => match rhs {
+                SemiringInteger::MinusInfinity => panic!(),
+                SemiringInteger::Integer(_) | SemiringInteger::PlusInfinity => self.clone(),
             },
         }
     }
@@ -206,17 +328,17 @@ impl Mul for &SemiringInteger {
 
     fn mul(self, rhs: Self) -> Self::Output {
         match self {
-            SemiringInteger::MinInfinity => match rhs {
-                SemiringInteger::MinInfinity | SemiringInteger::Integer(_) => self.clone(),
-                SemiringInteger::MaxInfinity => panic!(),
+            SemiringInteger::MinusInfinity => match rhs {
+                SemiringInteger::MinusInfinity | SemiringInteger::Integer(_) => self.clone(),
+                SemiringInteger::PlusInfinity => panic!(),
             },
             SemiringInteger::Integer(i0) => match rhs {
-                SemiringInteger::MinInfinity | SemiringInteger::MaxInfinity => rhs.clone(),
+                SemiringInteger::MinusInfinity | SemiringInteger::PlusInfinity => rhs.clone(),
                 SemiringInteger::Integer(i1) => SemiringInteger::Integer((i0 * i1).into()),
             },
-            SemiringInteger::MaxInfinity => match rhs {
-                SemiringInteger::MinInfinity => panic!(),
-                SemiringInteger::Integer(_) | SemiringInteger::MaxInfinity => self.clone(),
+            SemiringInteger::PlusInfinity => match rhs {
+                SemiringInteger::MinusInfinity => panic!(),
+                SemiringInteger::Integer(_) | SemiringInteger::PlusInfinity => self.clone(),
             },
         }
     }
@@ -231,12 +353,28 @@ impl SemiringItemType for SemiringInteger {
         a * b
     }
 
+    fn max(a: &Self, b: &Self) -> Self {
+        Ord::max(a, b).clone()
+    }
+
+    fn min(a: &Self, b: &Self) -> Self {
+        Ord::min(a, b).clone()
+    }
+
     fn zero() -> SemiringInteger {
         SemiringInteger::Integer(Integer::ZERO)
     }
 
     fn one() -> SemiringInteger {
         SemiringInteger::Integer(Integer::ONE.into())
+    }
+
+    fn plus_infinity() -> Self {
+        Self::PlusInfinity
+    }
+
+    fn minus_infinity() -> Self {
+        Self::MinusInfinity
     }
 }
 
@@ -246,8 +384,8 @@ impl SemiringInteger {
     ///
     /// # Panics
     ///
-    /// This method panics if the value is [`MinInfinity`](Self::MinInfinity) or
-    /// [`MaxInfinity`](Self::MaxInfinity).
+    /// This method panics if the value is [`MinusInfinity`](Self::MinusInfinity) or
+    /// [`PlusInfinity`](Self::PlusInfinity).
     #[must_use]
     pub fn as_finite_integer(&self) -> Integer {
         if let Self::Integer(n) = self {
@@ -262,8 +400,8 @@ impl SemiringInteger {
     ///
     /// # Panics
     ///
-    /// This method panics if the value is [`MinInfinity`](Self::MinInfinity) or
-    /// [`MaxInfinity`](Self::MaxInfinity).
+    /// This method panics if the value is [`MinusInfinity`](Self::MinusInfinity) or
+    /// [`PlusInfinity`](Self::PlusInfinity).
     #[must_use]
     pub fn as_finite_integer_ref(&self) -> &Integer {
         if let Self::Integer(n) = self {
@@ -271,5 +409,218 @@ impl SemiringInteger {
         } else {
             panic!()
         }
+    }
+}
+
+const FLOAT_PRECISION: u32 = 53;
+
+impl SemiringItemType for Float {
+    fn sum(a: &Self, b: &Self) -> Self {
+        Float::with_val(FLOAT_PRECISION, a + b)
+    }
+
+    fn product(a: &Self, b: &Self) -> Self {
+        Float::with_val(FLOAT_PRECISION, a * b)
+    }
+
+    fn max(a: &Self, b: &Self) -> Self {
+        if a > b {
+            a.clone()
+        } else {
+            b.clone()
+        }
+    }
+
+    fn min(a: &Self, b: &Self) -> Self {
+        if a < b {
+            a.clone()
+        } else {
+            b.clone()
+        }
+    }
+
+    fn zero() -> Self {
+        Float::with_val(FLOAT_PRECISION, Special::Zero)
+    }
+
+    fn one() -> Self {
+        Float::with_val(FLOAT_PRECISION, 1)
+    }
+
+    fn plus_infinity() -> Self {
+        Float::with_val(FLOAT_PRECISION, Special::Infinity)
+    }
+
+    fn minus_infinity() -> Self {
+        Float::with_val(FLOAT_PRECISION, Special::NegInfinity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rug::Integer;
+
+    fn semiring_int(n: i32) -> SemiringInteger {
+        SemiringInteger::Integer(Integer::from(n))
+    }
+
+    #[test]
+    fn natural_sum_and_product() {
+        let s = counting_semiring();
+        assert_eq!(s.sum(&semiring_int(2), &semiring_int(3)), semiring_int(5));
+        assert_eq!(
+            s.product(&semiring_int(2), &semiring_int(3)),
+            semiring_int(6)
+        );
+    }
+
+    #[test]
+    fn natural_identities() {
+        let s = counting_semiring();
+        let id: SemiringInteger = s.sum_identity();
+        assert_eq!(id, SemiringInteger::zero());
+        let one: SemiringInteger = s.product_identity();
+        assert_eq!(one, SemiringInteger::one());
+        assert_eq!(s.sum(&semiring_int(7), &s.sum_identity()), semiring_int(7));
+        assert_eq!(
+            s.product(&semiring_int(7), &s.product_identity()),
+            semiring_int(7)
+        );
+    }
+
+    #[test]
+    fn iter_sum_accumulates() {
+        let s = counting_semiring();
+        let items = [semiring_int(1), semiring_int(2), semiring_int(3)];
+        assert_eq!(iter_sum(&s, items.iter().cloned()), semiring_int(6));
+    }
+
+    #[test]
+    fn iter_sum_empty_is_identity() {
+        let s = counting_semiring();
+        let items: Vec<SemiringInteger> = Vec::new();
+        assert_eq!(iter_sum(&s, items), s.sum_identity());
+    }
+
+    #[test]
+    fn iter_sum_by_ref_borrows() {
+        let s = counting_semiring();
+        let items = [semiring_int(4), semiring_int(5)];
+        assert_eq!(iter_sum_by_ref(&s, items.iter()), semiring_int(9));
+    }
+
+    #[test]
+    fn iter_product_accumulates() {
+        let s = counting_semiring();
+        let items = [semiring_int(2), semiring_int(3), semiring_int(4)];
+        assert_eq!(iter_product(&s, items.iter().cloned()), semiring_int(24));
+    }
+
+    #[test]
+    fn iter_product_empty_is_identity() {
+        let s = counting_semiring();
+        let items: Vec<SemiringInteger> = Vec::new();
+        assert_eq!(iter_product(&s, items), s.product_identity());
+    }
+
+    #[test]
+    fn iter_product_by_ref_borrows() {
+        let s = counting_semiring();
+        let items = [semiring_int(6), semiring_int(7)];
+        assert_eq!(iter_product_by_ref(&s, items.iter()), semiring_int(42));
+    }
+
+    #[test]
+    fn semiring_integer_finite_addition() {
+        assert_eq!(&semiring_int(2) + &semiring_int(3), semiring_int(5));
+        assert_eq!(&semiring_int(-2) + &semiring_int(5), semiring_int(3));
+    }
+
+    #[test]
+    fn semiring_integer_finite_multiplication() {
+        assert_eq!(&semiring_int(6) * &semiring_int(7), semiring_int(42));
+        assert_eq!(&semiring_int(-3) * &semiring_int(4), semiring_int(-12));
+    }
+
+    #[test]
+    fn semiring_integer_infinity_arithmetic() {
+        let pos = SemiringInteger::PlusInfinity;
+        let neg = SemiringInteger::MinusInfinity;
+        assert_eq!(&pos + &semiring_int(5), pos);
+        assert_eq!(&semiring_int(5) + &neg, neg);
+        assert_eq!(&pos * &semiring_int(2), pos);
+        assert_eq!(&semiring_int(2) * &neg, neg);
+        assert_eq!(&pos + &pos, pos);
+        assert_eq!(&neg * &neg, neg);
+    }
+
+    #[test]
+    fn semiring_integer_min_max() {
+        assert_eq!(
+            SemiringItemType::max(&semiring_int(1), &semiring_int(2)),
+            semiring_int(2)
+        );
+        assert_eq!(
+            SemiringItemType::min(&semiring_int(1), &semiring_int(2)),
+            semiring_int(1)
+        );
+        assert_eq!(
+            SemiringItemType::max(&SemiringInteger::MinusInfinity, &semiring_int(0)),
+            semiring_int(0)
+        );
+        assert_eq!(
+            SemiringItemType::min(&semiring_int(0), &SemiringInteger::PlusInfinity),
+            semiring_int(0)
+        );
+    }
+
+    #[test]
+    fn semiring_integer_identities() {
+        assert_eq!(SemiringInteger::zero(), semiring_int(0));
+        assert_eq!(SemiringInteger::one(), semiring_int(1));
+        assert_eq!(
+            SemiringInteger::plus_infinity(),
+            SemiringInteger::PlusInfinity
+        );
+        assert_eq!(
+            SemiringInteger::minus_infinity(),
+            SemiringInteger::MinusInfinity
+        );
+    }
+
+    #[test]
+    fn as_finite_integer_extracts_value() {
+        assert_eq!(semiring_int(123).as_finite_integer(), Integer::from(123));
+        assert_eq!(
+            semiring_int(123).as_finite_integer_ref(),
+            &Integer::from(123)
+        );
+    }
+
+    #[test]
+    fn float_semiring_basics() {
+        let s = counting_semiring();
+        let a = Float::with_val(FLOAT_PRECISION, 2.5);
+        let b = Float::with_val(FLOAT_PRECISION, 4.0);
+        assert_eq!(s.sum(&a, &b), Float::with_val(FLOAT_PRECISION, 6.5));
+        assert_eq!(s.product(&a, &b), Float::with_val(FLOAT_PRECISION, 10.0));
+    }
+
+    #[test]
+    fn float_semiring_identities() {
+        let s = counting_semiring();
+        let id: Float = s.sum_identity();
+        assert_eq!(id, Float::zero());
+        let one: Float = s.product_identity();
+        assert_eq!(one, Float::one());
+        assert_eq!(
+            Float::plus_infinity(),
+            Float::with_val(FLOAT_PRECISION, Special::Infinity)
+        );
+        assert_eq!(
+            Float::minus_infinity(),
+            Float::with_val(FLOAT_PRECISION, Special::NegInfinity)
+        );
     }
 }

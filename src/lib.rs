@@ -37,4 +37,5 @@ pub use io::D4Writer;
 pub use io::DecisionDNNFReader;
 pub use io::DecisionDNNFWriter;
 pub use io::DimacsCNFReader;
+pub use io::SemiringJSON;
 pub use io::SmartReader;

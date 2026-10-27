@@ -59,7 +59,8 @@ impl Literal {
         self.0 |= 1;
     }
 
-    pub(crate) fn into_usize(self) -> usize {
+    /// Returns the internal representation of the literal, in which LSB gives the sign while other bits encode the variable index.
+    pub fn into_usize(self) -> usize {
         self.0
     }
 

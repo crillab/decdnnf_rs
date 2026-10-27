@@ -1,12 +1,20 @@
 use super::{cli_manager, common};
-use clap::{App, AppSettings, ArgMatches, SubCommand};
-use decdnnf_rs::{ModelCounter, SemiringInteger};
-use std::rc::Rc;
+use anyhow::{Context, Result};
+use clap::{App, AppSettings, Arg, ArgMatches, SubCommand};
+use decdnnf_rs::{
+    semiring::{self, SemiringItemType},
+    Literal, ModelCounter, Semiring, SemiringInteger, SemiringJSON,
+};
+use log::info;
+use rustc_hash::FxHashMap;
+use std::{fs::File, io::BufReader, rc::Rc};
 
 #[derive(Default)]
 pub struct Command;
 
 const CMD_NAME: &str = "model-counting";
+
+const ARG_SEMIRING: &str = "ARG_SEMIRING";
 
 impl<'a> super::command::Command<'a> for Command {
     fn name(&self) -> &str {
@@ -19,17 +27,85 @@ impl<'a> super::command::Command<'a> for Command {
             .setting(AppSettings::DisableVersion)
             .args(&common::args_input())
             .arg(common::arg_assumptions())
+            .arg(
+                Arg::with_name(ARG_SEMIRING)
+                    .short("s")
+                    .long("semiring")
+                    .empty_values(false)
+                    .multiple(false)
+                    .help("the input file that contains the semiring used to count")
+                    .required(false),
+            )
             .arg(cli_manager::logging_level_cli_arg())
     }
 
     fn execute(&self, arg_matches: &ArgMatches<'_>) -> anyhow::Result<()> {
-        let ddnnf = common::read_input_ddnnf(arg_matches)?;
-        let assumptions = common::read_assumptions(&ddnnf, arg_matches)?;
-        let mut model_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
-        if let Some(a) = assumptions {
-            model_counter.set_assumptions(Rc::new(a));
+        // let ddnnf = common::read_input_ddnnf(arg_matches)?;
+        // let assumptions = common::read_assumptions(&ddnnf, arg_matches)?;
+        // let mut model_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
+        // if let Some(a) = assumptions {
+        //     model_counter.set_assumptions(Rc::new(a));
+        // }
+        // println!("{}", model_counter.global_count().as_finite_integer());
+        if arg_matches.is_present(ARG_SEMIRING) {
+            let semiring_json = read_semiring(arg_matches).context("while reading the semiring")?;
+            if semiring_json.is_integer_number_type() {
+                let semiring = semiring_json.semiring_integer();
+                let weights = semiring_json
+                    .weights_integer()
+                    .context("while reading the weights from the semiring file")?;
+                execute_for_semiring(arg_matches, semiring, weights)
+            } else if semiring_json.is_float_number_type() {
+                let semiring = semiring_json.semiring_float();
+                let weights = semiring_json
+                    .weights_float()
+                    .context("while reading the weights from the semiring file")?;
+                execute_for_semiring(arg_matches, semiring, weights)
+            } else {
+                unreachable!()
+            }
+        } else {
+            execute_for_semiring::<SemiringInteger>(
+                arg_matches,
+                semiring::counting_semiring(),
+                None,
+            )
         }
-        println!("{}", model_counter.global_count().as_finite_integer());
-        Ok(())
     }
+}
+
+fn read_semiring(arg_matches: &ArgMatches<'_>) -> Result<SemiringJSON> {
+    let input_file_canonicalized = common::realpath_from_arg(arg_matches, ARG_SEMIRING)?;
+    info!("reading semiring file {:?}", input_file_canonicalized);
+    let file_reader = BufReader::new(File::open(input_file_canonicalized)?);
+    serde_json::from_reader(file_reader).context("while reading the semiring JSON file")
+}
+
+fn execute_for_semiring<T>(
+    arg_matches: &ArgMatches<'_>,
+    semiring: Semiring<T>,
+    weights: Option<FxHashMap<Literal, T>>,
+) -> anyhow::Result<()>
+where
+    T: SemiringItemType,
+{
+    let ddnnf = common::read_input_ddnnf(arg_matches)?;
+    let assumptions = common::read_assumptions(&ddnnf, arg_matches)?;
+    let mut model_counter = ModelCounter::<T>::new(&ddnnf, false);
+    info!("semiring is {semiring}");
+    model_counter
+        .set_semiring(semiring)
+        .context("while setting the semiring")?;
+    if let Some(weights_map) = weights {
+        let mut weights_vec = vec![None; ddnnf.n_vars() << 1];
+        weights_map.into_iter().for_each(|(k, v)| {
+            weights_vec[k.into_usize()] = Some(v);
+        });
+        model_counter.set_weights(weights_vec).unwrap();
+    }
+    if let Some(a) = assumptions {
+        model_counter.set_assumptions(Rc::new(a));
+    }
+    println!("{}", model_counter.global_count().to_string());
+    Ok(())
 }

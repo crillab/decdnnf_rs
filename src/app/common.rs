@@ -158,7 +158,7 @@ pub(crate) fn read_input_cnf_step(arg_matches: &ArgMatches<'_>) -> Result<CNFFor
     Ok(cnf)
 }
 
-fn realpath_from_arg(arg_matches: &ArgMatches<'_>, arg: &str) -> Result<PathBuf> {
+pub(crate) fn realpath_from_arg(arg_matches: &ArgMatches<'_>, arg: &str) -> Result<PathBuf> {
     let file_path = arg_matches.value_of(arg).unwrap();
     fs::canonicalize(PathBuf::from(file_path))
         .with_context(|| format!(r#"while opening file "{file_path}""#))

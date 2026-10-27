@@ -14,7 +14,7 @@
 use anyhow::anyhow;
 use rug::{float::Special, Float, Integer};
 use std::{
-    fmt::Debug,
+    fmt::{Debug, Display},
     marker::PhantomData,
     ops::{Add, Mul},
 };
@@ -75,6 +75,21 @@ where
     /// Returns the identity element for [`product`](Semiring::product).
     pub fn product_identity(&self) -> T {
         self.product.neutral()
+    }
+}
+
+impl<T> Display for Semiring<T>
+where
+    T: SemiringItemType,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "({}, {}, {})",
+            T::type_to_str(),
+            self.sum.display::<T>(),
+            self.product.display::<T>()
+        )
     }
 }
 
@@ -224,6 +239,19 @@ impl Monoid {
             Monoid::Max => T::minus_infinity(),
         }
     }
+
+    fn display<T>(&self) -> String
+    where
+        T: SemiringItemType,
+    {
+        let op = match self {
+            Monoid::Sum => "+",
+            Monoid::Product => "*",
+            Monoid::Min => "min",
+            Monoid::Max => "max",
+        };
+        format!("({op}, {})", self.neutral::<T>())
+    }
 }
 
 impl TryFrom<&str> for Monoid {
@@ -255,7 +283,7 @@ impl TryFrom<&str> for Monoid {
 /// An item type provides the two binary operations (sum and product) together
 /// with their identity elements. The [`counting_semiring`] delegates to these
 /// operations, so any type implementing this trait can be used to count models.
-pub trait SemiringItemType: Debug + Clone {
+pub trait SemiringItemType: Debug + Clone + Display {
     /// Combines two values using the sum operation.
     fn sum(a: &Self, b: &Self) -> Self;
 
@@ -279,6 +307,9 @@ pub trait SemiringItemType: Debug + Clone {
 
     /// Returns the value -infinity.
     fn minus_infinity() -> Self;
+
+    /// Returns a textual representation of the underlying type.
+    fn type_to_str() -> &'static str;
 }
 
 /// An integer value extended with negative and positive infinities.
@@ -376,6 +407,20 @@ impl SemiringItemType for SemiringInteger {
     fn minus_infinity() -> Self {
         Self::MinusInfinity
     }
+
+    fn type_to_str() -> &'static str {
+        "integer"
+    }
+}
+
+impl Display for SemiringInteger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SemiringInteger::MinusInfinity => write!(f, "-infinity"),
+            SemiringInteger::Integer(integer) => write!(f, "{integer}"),
+            SemiringInteger::PlusInfinity => write!(f, "+infinity"),
+        }
+    }
 }
 
 impl SemiringInteger {
@@ -412,7 +457,9 @@ impl SemiringInteger {
     }
 }
 
-const FLOAT_PRECISION: u32 = 53;
+/// The precision for floats.
+/// See [`Float::with_val`].
+pub const FLOAT_PRECISION: u32 = 53;
 
 impl SemiringItemType for Float {
     fn sum(a: &Self, b: &Self) -> Self {
@@ -453,6 +500,10 @@ impl SemiringItemType for Float {
 
     fn minus_infinity() -> Self {
         Float::with_val(FLOAT_PRECISION, Special::NegInfinity)
+    }
+
+    fn type_to_str() -> &'static str {
+        "float"
     }
 }
 

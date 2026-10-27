@@ -105,6 +105,41 @@ impl SemiringJSON {
             Ok(None)
         }
     }
+
+    /// Returns the per-literal weights as integer values.
+    ///
+    /// Returns `Ok(None)` if no weights were provided. Returns an error if a
+    /// weight cannot be interpreted as an integer (for example a float such as
+    /// `1.5`).
+    ///
+    /// # Errors
+    ///
+    /// An error is returned if a weight is not a non-negative integer.
+    pub fn weights_float(&self) -> Result<Option<FxHashMap<Literal, Float>>> {
+        if let Some(w) = &self.weights {
+            Some(w)
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, v)| {
+                            if v.is_f64() {
+                                Ok((
+                                    Literal::from(k.get()),
+                                    Float::with_val(
+                                        crate::core::semiring::FLOAT_PRECISION,
+                                        v.as_f64().unwrap(),
+                                    ),
+                                ))
+                            } else {
+                                Err(anyhow!("cannot interprete number {v} as an integer"))
+                            }
+                        })
+                        .collect::<Result<FxHashMap<_, _>>>()
+                })
+                .transpose()
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 /// The type of the values a [`SemiringJSON`] operates on.

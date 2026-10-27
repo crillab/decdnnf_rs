@@ -124,6 +124,7 @@ where
                 NodeIndex::from(0),
                 &mut n_models,
                 &self.semiring,
+                &self.weights,
                 self.assumptions.as_deref(),
             );
             n_models
@@ -225,6 +226,7 @@ fn compute_models_from<'a, T>(
     index: NodeIndex,
     n_models: &mut [Option<T>],
     semiring: &Semiring<T>,
+    weights: &[Option<T>],
     assumptions: Option<&Assumptions>,
 ) where
     T: SemiringItemType,
@@ -258,29 +260,40 @@ fn compute_models_from<'a, T>(
             target,
             n_models,
             semiring,
+            weights,
             assumptions,
         );
     }
     let sum_identity = semiring.sum_identity();
     let iter_for_children = |c: &'a Vec<EdgeIndex>| {
-        c.iter().map(|e| -> &T {
+        c.iter().map(|e| -> T {
             if in_contradiction_with_assumptions(*e) {
-                return &sum_identity as &T;
+                return sum_identity.clone();
             }
-            n_models[usize::from(ddnnf.edges()[*e].target())]
-                .as_ref()
-                .unwrap() as &T
+            let propagations_weight = semiring::iter_product_by_ref(
+                semiring,
+                ddnnf.edges()[*e]
+                    .propagated()
+                    .iter()
+                    .filter_map(|w| weights[w.into_usize()].as_ref()),
+            );
+            semiring.product(
+                n_models[usize::from(ddnnf.edges()[*e].target())]
+                    .as_ref()
+                    .unwrap(),
+                &propagations_weight,
+            )
         })
     };
     let mut n = match &ddnnf.nodes()[index] {
         Node::And(edge_indices) => {
-            semiring::iter_product_by_ref(semiring, iter_for_children(edge_indices))
+            semiring::iter_product(semiring, iter_for_children(edge_indices))
         }
         Node::Or(edge_indices) => semiring::iter_sum(
             semiring,
             iter_for_children(edge_indices)
-                .zip(or_children_free_vars_weights[usize::from(index)].iter()) // TODO
-                .map(|(n, w)| semiring.product(n, w)),
+                .zip(or_children_free_vars_weights[usize::from(index)].iter())
+                .map(|(n, w)| semiring.product(&n, w)),
         ),
         Node::True => semiring.product_identity(),
         Node::False => semiring.sum_identity(),
@@ -294,7 +307,8 @@ fn compute_models_from<'a, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{D4Reader, DecisionDNNFReader, SemiringInteger};
+    use crate::{D4Reader, DecisionDNNFReader, Monoid, SemiringInteger};
+    use rug::{Float, Integer};
 
     fn assert_counts(
         instance: &str,
@@ -473,5 +487,57 @@ mod tests {
         assert_counts_under_assumptions("t 1 0\n", Some(2), 1, 1, Some(vec![-1, 2]));
         assert_counts_under_assumptions("t 1 0\n", Some(2), 1, 1, Some(vec![1, -2]));
         assert_counts_under_assumptions("t 1 0\n", Some(2), 1, 1, Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn test_different_semiring_types() {
+        let instance = "t 1 0\n";
+        let mut ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        ddnnf.update_n_vars(1);
+        let counter_int = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
+        assert_eq!(
+            counter_int
+                .global_count()
+                .as_finite_integer()
+                .to_usize_wrapping(),
+            2
+        );
+        let counter_float = ModelCounter::<Float>::new(&ddnnf, false);
+        assert_eq!(counter_float.global_count().to_u32_saturating().unwrap(), 2);
+    }
+
+    #[test]
+    fn test_max_min() {
+        let instance = "a 1 0\no 2 0\nt 3 0\n1 2 0\n2 3 -1 0\n2 3 1 0\n";
+        let ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        let semiring = Semiring::new(Monoid::Max, Monoid::Min);
+        let mut counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
+        counter.set_semiring(semiring).unwrap();
+        let weights = vec![
+            Some(SemiringInteger::from(Integer::ONE.to_owned())),
+            Some(SemiringInteger::from(Integer::ONE.to_owned())),
+        ];
+        counter.set_weights(weights).unwrap();
+        assert_eq!(
+            counter
+                .global_count()
+                .as_finite_integer()
+                .to_usize_wrapping(),
+            1
+        );
+    }
+
+    #[test]
+    fn test_default_semiring_with_weights() {
+        let instance = "a 1 0\no 2 0\nt 3 0\n1 2 0\n2 3 -1 0\n2 3 1 0\n";
+        let mut ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        ddnnf.update_n_vars(1);
+        let mut counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
+        let weights = vec![
+            Some(SemiringInteger::from(rug::Integer::from(2))), // Weight for literal 1
+            Some(SemiringInteger::from(rug::Integer::from(3))), // Weight for literal -1
+        ];
+        counter.set_weights(weights).unwrap();
+        assert_eq!(counter.global_count().as_finite_integer(), Integer::from(5));
     }
 }

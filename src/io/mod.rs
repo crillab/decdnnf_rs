@@ -13,6 +13,7 @@ mod dimacs_cnf_format;
 pub use dimacs_cnf_format::Reader as DimacsCNFReader;
 
 mod semiring;
+pub use semiring::SemiringJSON;
 
 mod smart_reader;
 pub use smart_reader::SmartReader;

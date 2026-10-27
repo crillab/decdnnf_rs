@@ -100,6 +100,47 @@ decdnnf_rs model-counting -i instance.nnf
 
 The `-a` (assumptions) and `-h` (help) options function similarly to those of the previous command.
 
+#### Counting with a custom semiring
+
+By default, the `model-counting` command counts the number of models using the counting semiring (`sum` and `product` over integers).
+However, the evaluation of a Decision-DNNF can be generalised to arbitrary semirings, which makes it possible to compute other quantities over the formula, such as the minimum or maximum weight of a model.
+
+To that end, the `-s` / `--semiring` option accepts the path to a JSON file describing the semiring to use:
+
+```bash
+decdnnf_rs model-counting -i instance.nnf -s semiring.json
+```
+
+The JSON file has the following shape:
+
+```json
+{
+  "number_type": "integer",
+  "sum_op": "sum",
+  "product_op": "product",
+  "weights": { "1": 2, "-1": 3 }
+}
+```
+
+The recognized fields are:
+
+- `number_type`: the type of the values being combined, either `"integer"` or `"float"` (case-insensitive).
+- `sum_op`: the operation used for disjunctions, one of `"sum"` (or `"+"`), `"product"` (or `"*"`), `"min"` or `"max"`.
+- `product_op`: the operation used for conjunctions and literal weights, accepting the same values as `sum_op`.
+- `weights` (optional): a map from literals (non-zero signed integers) to the numeric weight associated with each of them.
+
+For instance, the following description defines a semiring that takes the minimum weight of a model, where the weight of a model is obtained by multiplying the weights of its literals:
+
+```json
+{
+  "number_type": "integer",
+  "sum_op": "min",
+  "product_op": "product"
+}
+```
+
+If no `weights` are given, each literal is assigned the product identity of the semiring.
+
 ### Enumerate the models of a Decision-DNNF
 
 Use the `model-enumeration` command:

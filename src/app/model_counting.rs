@@ -40,13 +40,6 @@ impl<'a> super::command::Command<'a> for Command {
     }
 
     fn execute(&self, arg_matches: &ArgMatches<'_>) -> anyhow::Result<()> {
-        // let ddnnf = common::read_input_ddnnf(arg_matches)?;
-        // let assumptions = common::read_assumptions(&ddnnf, arg_matches)?;
-        // let mut model_counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
-        // if let Some(a) = assumptions {
-        //     model_counter.set_assumptions(Rc::new(a));
-        // }
-        // println!("{}", model_counter.global_count().as_finite_integer());
         if arg_matches.is_present(ARG_SEMIRING) {
             let semiring_json = read_semiring(arg_matches).context("while reading the semiring")?;
             if semiring_json.is_integer_number_type() {
@@ -76,7 +69,10 @@ impl<'a> super::command::Command<'a> for Command {
 
 fn read_semiring(arg_matches: &ArgMatches<'_>) -> Result<SemiringJSON> {
     let input_file_canonicalized = common::realpath_from_arg(arg_matches, ARG_SEMIRING)?;
-    info!("reading semiring file {:?}", input_file_canonicalized);
+    info!(
+        "reading semiring file {}",
+        input_file_canonicalized.display()
+    );
     let file_reader = BufReader::new(File::open(input_file_canonicalized)?);
     serde_json::from_reader(file_reader).context("while reading the semiring JSON file")
 }
@@ -98,14 +94,14 @@ where
         .context("while setting the semiring")?;
     if let Some(weights_map) = weights {
         let mut weights_vec = vec![None; ddnnf.n_vars() << 1];
-        weights_map.into_iter().for_each(|(k, v)| {
+        for (k, v) in weights_map {
             weights_vec[k.into_usize()] = Some(v);
-        });
+        }
         model_counter.set_weights(weights_vec).unwrap();
     }
     if let Some(a) = assumptions {
         model_counter.set_assumptions(Rc::new(a));
     }
-    println!("{}", model_counter.global_count().to_string());
+    println!("{}", model_counter.global_count());
     Ok(())
 }

@@ -89,6 +89,7 @@ where
             ));
         }
         self.semiring = semiring;
+        self.n_models.take();
         Ok(())
     }
 
@@ -110,6 +111,7 @@ where
             ));
         }
         self.weights = weights;
+        self.n_models.take();
         Ok(())
     }
 
@@ -117,15 +119,11 @@ where
         self.n_models.get_or_init(|| {
             let (root_free_vars_weight, or_children_free_vars_weights) = self.free_vars_params();
             let mut n_models = vec![None; self.ddnnf.nodes().as_slice().len()];
-            compute_models_from(
-                self.ddnnf,
+            self.compute_models_from(
                 &root_free_vars_weight,
                 &or_children_free_vars_weights,
                 NodeIndex::from(0),
                 &mut n_models,
-                &self.semiring,
-                &self.weights,
-                self.assumptions.as_deref(),
             );
             n_models
         })
@@ -154,22 +152,26 @@ where
             let free_vars_weight = |lits: &[Literal]| {
                 semiring::iter_product(
                     &self.semiring,
-                    lits.iter()
-                        .filter(|l| {
-                            self.assumptions
+                    lits.iter().map(|l| {
+                        match self.assumptions.as_ref().and_then(|a| a[l.var_index()]) {
+                            Some(b) if b == l.polarity() => self.weights[l.into_usize()]
                                 .as_ref()
-                                .map_or(true, |assumps| assumps[l.var_index()].is_none())
-                        })
-                        .map(|l| {
-                            self.semiring.sum(
+                                .unwrap_or(&product_identity)
+                                .clone(),
+                            Some(_) => self.weights[l.flip().into_usize()]
+                                .as_ref()
+                                .unwrap_or(&product_identity)
+                                .clone(),
+                            None => self.semiring.sum(
                                 self.weights[l.into_usize()]
                                     .as_ref()
                                     .unwrap_or(&product_identity),
                                 self.weights[l.flip().into_usize()]
                                     .as_ref()
                                     .unwrap_or(&product_identity),
-                            )
-                        }),
+                            ),
+                        }
+                    }),
                 )
             };
             (
@@ -185,6 +187,84 @@ where
                     .collect::<Vec<_>>(),
             )
         }
+    }
+
+    fn compute_models_from(
+        &self,
+        root_free_vars_weight: &T,
+        or_children_free_vars_weights: &[Vec<T>],
+        index: NodeIndex,
+        n_models: &mut [Option<T>],
+    ) where
+        T: SemiringItemType,
+    {
+        if n_models[usize::from(index)].is_some() {
+            return;
+        }
+        let edge_indices = match &self.ddnnf.nodes()[index] {
+            Node::And(edge_indices) | Node::Or(edge_indices) => edge_indices.clone(),
+            Node::True | Node::False => vec![],
+        };
+        let in_contradiction_with_assumptions = |e: EdgeIndex| {
+            if let Some(assumps) = &self.assumptions {
+                self.ddnnf.edges()[e]
+                    .propagated()
+                    .iter()
+                    .any(|l| assumps[l.var_index()].is_some_and(|p| p != l.polarity()))
+            } else {
+                false
+            }
+        };
+        for e in edge_indices {
+            if in_contradiction_with_assumptions(e) {
+                continue;
+            }
+            let target = self.ddnnf.edges()[e].target();
+            self.compute_models_from(
+                root_free_vars_weight,
+                or_children_free_vars_weights,
+                target,
+                n_models,
+            );
+        }
+        let sum_identity = self.semiring.sum_identity();
+        let iter_for_children = |c: &'a Vec<EdgeIndex>| {
+            c.iter().map(|e| -> T {
+                if in_contradiction_with_assumptions(*e) {
+                    return sum_identity.clone();
+                }
+                let propagations_weight = semiring::iter_product_by_ref(
+                    &self.semiring,
+                    self.ddnnf.edges()[*e]
+                        .propagated()
+                        .iter()
+                        .filter_map(|w| self.weights[w.into_usize()].as_ref()),
+                );
+                self.semiring.product(
+                    n_models[usize::from(self.ddnnf.edges()[*e].target())]
+                        .as_ref()
+                        .unwrap(),
+                    &propagations_weight,
+                )
+            })
+        };
+        let mut n = match &self.ddnnf.nodes()[index] {
+            Node::And(edge_indices) => {
+                semiring::iter_product(&self.semiring, iter_for_children(edge_indices))
+            }
+            Node::Or(edge_indices) => semiring::iter_sum(
+                &self.semiring,
+                iter_for_children(edge_indices)
+                    .zip(or_children_free_vars_weights[usize::from(index)].iter())
+                    .map(|(n, w)| self.semiring.product(&n, w)),
+            ),
+            Node::True => self.semiring.product_identity(),
+            Node::False => self.semiring.sum_identity(),
+        };
+        if index == NodeIndex::from(0) {
+            n = self.semiring.product(&n, root_free_vars_weight);
+        }
+        n_models[usize::from(index)] = Some(n);
     }
 
     /// Returns the number of elements counted in the entire formula.
@@ -217,91 +297,6 @@ where
     pub fn partial_models(&self) -> bool {
         self.partial_models
     }
-}
-
-fn compute_models_from<'a, T>(
-    ddnnf: &'a DecisionDNNF,
-    root_free_vars_weight: &T,
-    or_children_free_vars_weights: &[Vec<T>],
-    index: NodeIndex,
-    n_models: &mut [Option<T>],
-    semiring: &Semiring<T>,
-    weights: &[Option<T>],
-    assumptions: Option<&Assumptions>,
-) where
-    T: SemiringItemType,
-{
-    if n_models[usize::from(index)].is_some() {
-        return;
-    }
-    let edge_indices = match &ddnnf.nodes()[index] {
-        Node::And(edge_indices) | Node::Or(edge_indices) => edge_indices.clone(),
-        Node::True | Node::False => vec![],
-    };
-    let in_contradiction_with_assumptions = |e: EdgeIndex| {
-        if let Some(assumps) = assumptions {
-            ddnnf.edges()[e]
-                .propagated()
-                .iter()
-                .any(|l| assumps[l.var_index()].is_some_and(|p| p != l.polarity()))
-        } else {
-            false
-        }
-    };
-    for e in edge_indices {
-        if in_contradiction_with_assumptions(e) {
-            continue;
-        }
-        let target = ddnnf.edges()[e].target();
-        compute_models_from(
-            ddnnf,
-            root_free_vars_weight,
-            or_children_free_vars_weights,
-            target,
-            n_models,
-            semiring,
-            weights,
-            assumptions,
-        );
-    }
-    let sum_identity = semiring.sum_identity();
-    let iter_for_children = |c: &'a Vec<EdgeIndex>| {
-        c.iter().map(|e| -> T {
-            if in_contradiction_with_assumptions(*e) {
-                return sum_identity.clone();
-            }
-            let propagations_weight = semiring::iter_product_by_ref(
-                semiring,
-                ddnnf.edges()[*e]
-                    .propagated()
-                    .iter()
-                    .filter_map(|w| weights[w.into_usize()].as_ref()),
-            );
-            semiring.product(
-                n_models[usize::from(ddnnf.edges()[*e].target())]
-                    .as_ref()
-                    .unwrap(),
-                &propagations_weight,
-            )
-        })
-    };
-    let mut n = match &ddnnf.nodes()[index] {
-        Node::And(edge_indices) => {
-            semiring::iter_product(semiring, iter_for_children(edge_indices))
-        }
-        Node::Or(edge_indices) => semiring::iter_sum(
-            semiring,
-            iter_for_children(edge_indices)
-                .zip(or_children_free_vars_weights[usize::from(index)].iter())
-                .map(|(n, w)| semiring.product(&n, w)),
-        ),
-        Node::True => semiring.product_identity(),
-        Node::False => semiring.sum_identity(),
-    };
-    if index == NodeIndex::from(0) {
-        n = semiring.product(&n, root_free_vars_weight);
-    }
-    n_models[usize::from(index)] = Some(n);
 }
 
 #[cfg(test)]
@@ -539,5 +534,20 @@ mod tests {
         ];
         counter.set_weights(weights).unwrap();
         assert_eq!(counter.global_count().as_finite_integer(), Integer::from(5));
+    }
+
+    #[test]
+    fn test_assumption_weight() {
+        let instance = "a 1 0\nt 2 0\n1 2 0\n";
+        let mut ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        ddnnf.update_n_vars(1);
+        let mut counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
+        let weights = vec![
+            Some(SemiringInteger::from(rug::Integer::from(2))),
+            Some(SemiringInteger::from(rug::Integer::from(3))),
+        ];
+        counter.set_weights(weights).unwrap();
+        counter.set_assumptions(Rc::new(Assumptions::new(1, vec![Literal::from(1)])));
+        assert_eq!(counter.global_count().as_finite_integer(), Integer::from(2));
     }
 }

@@ -49,6 +49,7 @@ where
     T: SemiringItemType,
 {
     /// Creates a new semiring given its two monoids.
+    #[must_use]
     pub fn new(sum: Monoid, product: Monoid) -> Self {
         Self {
             _t: PhantomData,
@@ -63,8 +64,14 @@ where
     }
 
     /// Returns the identity element for [`sum`](Semiring::sum).
+    #[must_use]
     pub fn sum_identity(&self) -> T {
         self.sum.neutral()
+    }
+
+    /// Returns `true` iff the passed element is the identity element for [`sum`](Semiring::sum).
+    pub fn is_sum_identity(&self, t: &T) -> bool {
+        self.sum.is_neutral(t)
     }
 
     /// Combines two values using the product operation.
@@ -73,6 +80,7 @@ where
     }
 
     /// Returns the identity element for [`product`](Semiring::product).
+    #[must_use]
     pub fn product_identity(&self) -> T {
         self.product.neutral()
     }
@@ -168,6 +176,7 @@ where
 /// multiplication, and the identities are `T::zero()` and `T::one()`
 /// respectively. Evaluating a decision-DNNF over this semiring counts the
 /// number of satisfying assignments (models) of the represented formula.
+#[must_use]
 pub fn counting_semiring<T>() -> Semiring<T>
 where
     T: SemiringItemType,
@@ -228,6 +237,7 @@ impl Monoid {
     }
 
     /// Returns the identity element of this monoid's binary operation.
+    #[must_use]
     pub fn neutral<T>(&self) -> T
     where
         T: SemiringItemType,
@@ -237,6 +247,18 @@ impl Monoid {
             Monoid::Product => T::one(),
             Monoid::Min => T::plus_infinity(),
             Monoid::Max => T::minus_infinity(),
+        }
+    }
+
+    fn is_neutral<T>(&self, t: &T) -> bool
+    where
+        T: SemiringItemType,
+    {
+        match self {
+            Monoid::Sum => t.is_zero(),
+            Monoid::Product => t.is_one(),
+            Monoid::Min => t.is_plus_infinity(),
+            Monoid::Max => t.is_minus_infinity(),
         }
     }
 
@@ -299,14 +321,26 @@ pub trait SemiringItemType: Debug + Clone + Display {
     /// Returns the value zero.
     fn zero() -> Self;
 
+    /// Returns `true` iff the value is zero.
+    fn is_zero(&self) -> bool;
+
     /// Returns the value one.
     fn one() -> Self;
+
+    /// Returns `true` iff the value is one.
+    fn is_one(&self) -> bool;
 
     /// Returns the value +infinity.
     fn plus_infinity() -> Self;
 
+    /// Returns `true` iff the value is +infinity.
+    fn is_plus_infinity(&self) -> bool;
+
     /// Returns the value -infinity.
     fn minus_infinity() -> Self;
+
+    /// Returns `true` iff the value is -infinity.
+    fn is_minus_infinity(&self) -> bool;
 
     /// Returns a textual representation of the underlying type.
     fn type_to_str() -> &'static str;
@@ -411,6 +445,22 @@ impl SemiringItemType for SemiringInteger {
     fn type_to_str() -> &'static str {
         "integer"
     }
+
+    fn is_zero(&self) -> bool {
+        self == &Self::zero()
+    }
+
+    fn is_one(&self) -> bool {
+        self == &Self::one()
+    }
+
+    fn is_plus_infinity(&self) -> bool {
+        self == &Self::plus_infinity()
+    }
+
+    fn is_minus_infinity(&self) -> bool {
+        self == &Self::minus_infinity()
+    }
 }
 
 impl Display for SemiringInteger {
@@ -504,6 +554,22 @@ impl SemiringItemType for Float {
 
     fn type_to_str() -> &'static str {
         "float"
+    }
+
+    fn is_zero(&self) -> bool {
+        self == &Self::zero()
+    }
+
+    fn is_one(&self) -> bool {
+        self == &Self::one()
+    }
+
+    fn is_plus_infinity(&self) -> bool {
+        self == &Self::plus_infinity()
+    }
+
+    fn is_minus_infinity(&self) -> bool {
+        self == &Self::minus_infinity()
     }
 }
 

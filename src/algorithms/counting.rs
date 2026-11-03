@@ -261,7 +261,7 @@ where
             Node::True => self.semiring.product_identity(),
             Node::False => self.semiring.sum_identity(),
         };
-        if index == NodeIndex::from(0) {
+        if index == NodeIndex::from(0) && !self.semiring.is_sum_identity(&n) {
             n = self.semiring.product(&n, root_free_vars_weight);
         }
         n_models[usize::from(index)] = Some(n);
@@ -549,5 +549,50 @@ mod tests {
         counter.set_weights(weights).unwrap();
         counter.set_assumptions(Rc::new(Assumptions::new(1, vec![Literal::from(1)])));
         assert_eq!(counter.global_count().as_finite_integer(), Integer::from(2));
+    }
+
+    #[test]
+    fn test_false_min_prod() {
+        let instance = "f 1 0\n";
+        let mut ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        ddnnf.update_n_vars(1);
+        let mut counter = ModelCounter::<Float>::new(&ddnnf, false);
+        let weights = vec![Some(Float::zero()), Some(Float::zero())];
+        counter.set_weights(weights).unwrap();
+        counter
+            .set_semiring(Semiring::new(Monoid::Min, Monoid::Product))
+            .unwrap();
+        assert_eq!(counter.global_count(), &Float::plus_infinity());
+    }
+
+    #[test]
+    fn test_false_assumptions_max_prod() {
+        let instance = "o 1 0\na 2 0\nt 3 0\n1 2 0\n2 3 1 2 0";
+        let ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        let mut counter = ModelCounter::<Float>::new(&ddnnf, false);
+        let weights = vec![None, None, None, Some(Float::zero())];
+        counter.set_weights(weights).unwrap();
+        counter
+            .set_semiring(Semiring::new(Monoid::Max, Monoid::Product))
+            .unwrap();
+        counter.set_assumptions(Rc::new(Assumptions::new(2, vec![Literal::from(-1)])));
+        assert_eq!(counter.global_count(), &Float::minus_infinity());
+    }
+
+    #[test]
+    fn test_false_assumptions_max_prod_bis() {
+        let instance = "o 1 0\na 2 0\nt 3 0\n1 2 0\n2 3 1 2 0";
+        let ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        let mut counter = ModelCounter::<Float>::new(&ddnnf, false);
+        let weights = vec![None, None, None, Some(Float::zero())];
+        counter.set_weights(weights).unwrap();
+        counter
+            .set_semiring(Semiring::new(Monoid::Max, Monoid::Product))
+            .unwrap();
+        counter.set_assumptions(Rc::new(Assumptions::new(
+            2,
+            vec![Literal::from(-1), Literal::from(-2)],
+        )));
+        assert_eq!(counter.global_count(), &Float::minus_infinity());
     }
 }

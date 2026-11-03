@@ -1,5 +1,5 @@
 use crate::{Literal, Monoid, Semiring, SemiringInteger};
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use rug::{Float, Integer};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer};
@@ -42,8 +42,9 @@ pub struct SemiringJSON {
 
 impl SemiringJSON {
     /// Returns whether the semiring operates on integer values.
+    #[must_use]
     pub fn is_integer_number_type(&self) -> bool {
-        return self.number_type == SemiringItemTypeEnum::Integer;
+        self.number_type == SemiringItemTypeEnum::Integer
     }
 
     /// Builds a [`Semiring`] over [`SemiringInteger`] from this description.
@@ -53,14 +54,16 @@ impl SemiringJSON {
     /// Panics if the semiring does not operate on integers, i.e. if
     /// [`is_integer_number_type`](SemiringJSON::is_integer_number_type) is
     /// `false`.
+    #[must_use]
     pub fn semiring_integer(&self) -> Semiring<SemiringInteger> {
         assert!(self.is_integer_number_type());
         Semiring::new(self.sum_op.clone(), self.product_op.clone())
     }
 
     /// Returns whether the semiring operates on float values.
+    #[must_use]
     pub fn is_float_number_type(&self) -> bool {
-        return self.number_type == SemiringItemTypeEnum::Float;
+        self.number_type == SemiringItemTypeEnum::Float
     }
 
     /// Builds a [`Semiring`] over [`Float`] from this description.
@@ -69,6 +72,7 @@ impl SemiringJSON {
     ///
     /// Panics if the semiring does not operate on floats, i.e. if
     /// [`is_float_number_type`](SemiringJSON::is_float_number_type) is `false`.
+    #[must_use]
     pub fn semiring_float(&self) -> Semiring<Float> {
         assert!(self.is_float_number_type());
         Semiring::new(self.sum_op.clone(), self.product_op.clone())
@@ -92,6 +96,7 @@ impl SemiringJSON {
                             if v.is_u64() {
                                 Ok((
                                     Literal::from(k.get()),
+                                    #[allow(clippy::missing_panics_doc)]
                                     SemiringInteger::from(Integer::from(v.as_u64().unwrap())),
                                 ))
                             } else {
@@ -121,17 +126,14 @@ impl SemiringJSON {
                 .map(|m| {
                     m.iter()
                         .map(|(k, v)| {
-                            if v.is_f64() {
-                                Ok((
-                                    Literal::from(k.get()),
-                                    Float::with_val(
-                                        crate::core::semiring::FLOAT_PRECISION,
-                                        v.as_f64().unwrap(),
-                                    ),
-                                ))
-                            } else {
-                                Err(anyhow!("cannot interprete number {v} as an integer"))
-                            }
+                            Float::parse(v.to_string())
+                                .map(|f| {
+                                    (
+                                        Literal::from(k.get()),
+                                        Float::with_val(crate::core::semiring::FLOAT_PRECISION, f),
+                                    )
+                                })
+                                .with_context(|| "cannot interpretint number {v} as a float")
                         })
                         .collect::<Result<FxHashMap<_, _>>>()
                 })

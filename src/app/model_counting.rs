@@ -1,5 +1,5 @@
 use super::{cli_manager, common};
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use clap::{App, AppSettings, Arg, ArgMatches, SubCommand};
 use decdnnf_rs::{
     semiring::{self, SemiringItemType},
@@ -85,6 +85,7 @@ fn execute_for_semiring<T>(
 where
     T: SemiringItemType,
 {
+    semiring.check_semiring()?;
     let ddnnf = common::read_input_ddnnf(arg_matches)?;
     let assumptions = common::read_assumptions(&ddnnf, arg_matches)?;
     let mut model_counter = ModelCounter::<T>::new(&ddnnf, false);
@@ -95,6 +96,9 @@ where
     if let Some(weights_map) = weights {
         let mut weights_vec = vec![None; ddnnf.n_vars() << 1];
         for (k, v) in weights_map {
+            if k.into_usize() >= weights_vec.len() {
+                return Err(anyhow!("literal {k} in weights i out of bounds"));
+            }
             weights_vec[k.into_usize()] = Some(v);
         }
         model_counter.set_weights(weights_vec).unwrap();

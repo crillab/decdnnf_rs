@@ -11,7 +11,7 @@
 //! positive infinities, which can be used with a semiring such as the one
 //! built by [`counting_semiring`].
 
-use anyhow::anyhow;
+use anyhow::{anyhow, Context, Result};
 use rug::{float::Special, Float, Integer};
 use std::{
     fmt::{Debug, Display},
@@ -84,6 +84,65 @@ where
     pub fn product_identity(&self) -> T {
         self.product.neutral()
     }
+
+    /// A partial check of the expected properties of a semiring.
+    /// In case no error is returned, it is not proved the semiring is correct.
+    ///
+    /// # Errors
+    ///
+    /// An error is returned if a semiring property is proved to be violated.
+    pub fn check_semiring(&self) -> Result<()> {
+        let ctx = "while checking the semiring";
+        check_monoid::<T>(&self.sum)
+            .context("while checking the sum monoid")
+            .context(ctx)?;
+        let one = T::one();
+        let two = self.sum(&one, &one);
+        let three = self.sum(&two, &one);
+        let four = self.sum(&three, &one);
+        if self.sum(&three, &four) != self.sum(&four, &three) {
+            return Err(anyhow!("sum monoid is not commutative")).context(ctx);
+        }
+        check_monoid::<T>(&self.product)
+            .context("while checking the product monoid")
+            .context(ctx)?;
+        if self.product(&two, &self.sum(&three, &four))
+            != self.sum(&self.product(&two, &three), &self.product(&two, &four))
+        {
+            return Err(anyhow!("product is not distributive over sum (left)")).context(ctx);
+        }
+        if self.product(&self.sum(&two, &three), &four)
+            != self.sum(&self.product(&two, &four), &self.product(&three, &four))
+        {
+            return Err(anyhow!("product is not distributive over sum (right)")).context(ctx);
+        }
+        if self.product(&three, &self.sum_identity()) != self.sum_identity() {
+            return Err(anyhow!("sum neutral does not annihilate product (right)")).context(ctx);
+        }
+
+        if self.product(&self.sum_identity(), &three) != self.sum_identity() {
+            return Err(anyhow!("sum neutral does not annihilate product (left)")).context(ctx);
+        }
+        Ok(())
+    }
+}
+
+fn check_monoid<T>(monoid: &Monoid) -> Result<()>
+where
+    T: SemiringItemType,
+{
+    let ctx = "while checking the monoid";
+    let one = T::one();
+    let two = monoid.op(&one, &one);
+    let three = monoid.op(&two, &one);
+    let four = monoid.op(&three, &one);
+    if monoid.op(&monoid.op(&two, &three), &four) != monoid.op(&two, &monoid.op(&three, &four)) {
+        return Err(anyhow!("monoid function is not associative")).context(ctx);
+    }
+    if monoid.op(&three, &monoid.neutral()) != three {
+        return Err(anyhow!("monoid neutral is incorrect")).context(ctx);
+    }
+    Ok(())
 }
 
 impl<T> Display for Semiring<T>
@@ -305,7 +364,7 @@ impl TryFrom<&str> for Monoid {
 /// An item type provides the two binary operations (sum and product) together
 /// with their identity elements. The [`counting_semiring`] delegates to these
 /// operations, so any type implementing this trait can be used to count models.
-pub trait SemiringItemType: Debug + Clone + Display {
+pub trait SemiringItemType: Debug + Clone + Display + PartialEq {
     /// Combines two values using the sum operation.
     fn sum(a: &Self, b: &Self) -> Self;
 
@@ -321,26 +380,34 @@ pub trait SemiringItemType: Debug + Clone + Display {
     /// Returns the value zero.
     fn zero() -> Self;
 
-    /// Returns `true` iff the value is zero.
-    fn is_zero(&self) -> bool;
-
     /// Returns the value one.
     fn one() -> Self;
-
-    /// Returns `true` iff the value is one.
-    fn is_one(&self) -> bool;
 
     /// Returns the value +infinity.
     fn plus_infinity() -> Self;
 
-    /// Returns `true` iff the value is +infinity.
-    fn is_plus_infinity(&self) -> bool;
-
     /// Returns the value -infinity.
     fn minus_infinity() -> Self;
 
+    /// Returns `true` iff the value is zero.
+    fn is_zero(&self) -> bool {
+        self == &Self::zero()
+    }
+
+    /// Returns `true` iff the value is one.
+    fn is_one(&self) -> bool {
+        self == &Self::one()
+    }
+
+    /// Returns `true` iff the value is +infinity.
+    fn is_plus_infinity(&self) -> bool {
+        self == &Self::plus_infinity()
+    }
+
     /// Returns `true` iff the value is -infinity.
-    fn is_minus_infinity(&self) -> bool;
+    fn is_minus_infinity(&self) -> bool {
+        self == &Self::minus_infinity()
+    }
 
     /// Returns a textual representation of the underlying type.
     fn type_to_str() -> &'static str;
@@ -445,22 +512,6 @@ impl SemiringItemType for SemiringInteger {
     fn type_to_str() -> &'static str {
         "integer"
     }
-
-    fn is_zero(&self) -> bool {
-        self == &Self::zero()
-    }
-
-    fn is_one(&self) -> bool {
-        self == &Self::one()
-    }
-
-    fn is_plus_infinity(&self) -> bool {
-        self == &Self::plus_infinity()
-    }
-
-    fn is_minus_infinity(&self) -> bool {
-        self == &Self::minus_infinity()
-    }
 }
 
 impl Display for SemiringInteger {
@@ -554,22 +605,6 @@ impl SemiringItemType for Float {
 
     fn type_to_str() -> &'static str {
         "float"
-    }
-
-    fn is_zero(&self) -> bool {
-        self == &Self::zero()
-    }
-
-    fn is_one(&self) -> bool {
-        self == &Self::one()
-    }
-
-    fn is_plus_infinity(&self) -> bool {
-        self == &Self::plus_infinity()
-    }
-
-    fn is_minus_infinity(&self) -> bool {
-        self == &Self::minus_infinity()
     }
 }
 
@@ -739,5 +774,16 @@ mod tests {
             Float::minus_infinity(),
             Float::with_val(FLOAT_PRECISION, Special::NegInfinity)
         );
+    }
+
+    #[test]
+    fn test_is_semiring() {
+        assert!(counting_semiring::<SemiringInteger>()
+            .check_semiring()
+            .is_ok());
+        assert!(counting_semiring::<Float>().check_semiring().is_ok());
+        assert!(Semiring::<SemiringInteger>::new(Monoid::Sum, Monoid::Sum)
+            .check_semiring()
+            .is_err());
     }
 }

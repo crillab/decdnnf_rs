@@ -91,30 +91,38 @@ where
             .context("while checking the sum monoid")
             .context(ctx)?;
         let one = T::one();
-        let two = self.sum(&one, &one);
-        let three = self.sum(&two, &one);
-        let four = self.sum(&three, &one);
-        if self.sum(&three, &four) != self.sum(&four, &three) {
+        let two = T::sum(&one, &one);
+        let three = T::sum(&two, &one);
+        let four = T::sum(&three, &one);
+        if !T::approx_eq(&self.sum(&three, &four), &self.sum(&four, &three)) {
             return Err(anyhow!("sum monoid is not commutative")).context(ctx);
         }
         check_monoid::<T>(&self.product)
             .context("while checking the product monoid")
             .context(ctx)?;
-        if self.product(&two, &self.sum(&three, &four))
-            != self.sum(&self.product(&two, &three), &self.product(&two, &four))
-        {
+        if !T::approx_eq(
+            &self.product(&two, &self.sum(&three, &four)),
+            &self.sum(&self.product(&two, &three), &self.product(&two, &four)),
+        ) {
             return Err(anyhow!("product is not distributive over sum (left)")).context(ctx);
         }
-        if self.product(&self.sum(&two, &three), &four)
-            != self.sum(&self.product(&two, &four), &self.product(&three, &four))
-        {
+        if !T::approx_eq(
+            &self.product(&self.sum(&two, &three), &four),
+            &self.sum(&self.product(&two, &four), &self.product(&three, &four)),
+        ) {
             return Err(anyhow!("product is not distributive over sum (right)")).context(ctx);
         }
-        if &self.product(&three, self.sum_identity()) != self.sum_identity() {
+        if !T::approx_eq(
+            &self.product(&three, self.sum_identity()),
+            self.sum_identity(),
+        ) {
             return Err(anyhow!("sum neutral does not annihilate product (right)")).context(ctx);
         }
 
-        if &self.product(self.sum_identity(), &three) != self.sum_identity() {
+        if !T::approx_eq(
+            &self.product(self.sum_identity(), &three),
+            self.sum_identity(),
+        ) {
             return Err(anyhow!("sum neutral does not annihilate product (left)")).context(ctx);
         }
         Ok(())
@@ -127,13 +135,16 @@ where
 {
     let ctx = "while checking the monoid";
     let one = T::one();
-    let two = monoid.op(&one, &one);
-    let three = monoid.op(&two, &one);
-    let four = monoid.op(&three, &one);
-    if monoid.op(&monoid.op(&two, &three), &four) != monoid.op(&two, &monoid.op(&three, &four)) {
+    let two = T::sum(&one, &one);
+    let three = T::sum(&two, &one);
+    let four = T::sum(&three, &one);
+    if !T::approx_eq(
+        &monoid.op(&monoid.op(&two, &three), &four),
+        &monoid.op(&two, &monoid.op(&three, &four)),
+    ) {
         return Err(anyhow!("monoid function is not associative")).context(ctx);
     }
-    if monoid.op(&three, monoid.neutral()) != three {
+    if !T::approx_eq(&monoid.op(&three, monoid.neutral()), &three) {
         return Err(anyhow!("monoid neutral is incorrect")).context(ctx);
     }
     Ok(())
@@ -420,6 +431,12 @@ pub trait SemiringItemType: Debug + Clone + Display + PartialEq {
 
     /// Returns a textual representation of the underlying type.
     fn type_to_str() -> &'static str;
+
+    /// The equality used by [`Semiring::check_semiring`]. Types whose operations
+    /// round their results should tolerate these rounding errors.
+    fn approx_eq(a: &Self, b: &Self) -> bool {
+        a == b
+    }
 }
 
 /// An integer value extended with negative and positive infinities.
@@ -577,7 +594,13 @@ impl SemiringItemType for Float {
     }
 
     fn product(a: &Self, b: &Self) -> Self {
-        Float::with_val(FLOAT_PRECISION, a * b)
+        if a.is_infinite() {
+            a.clone()
+        } else if b.is_infinite() {
+            b.clone()
+        } else {
+            Float::with_val(FLOAT_PRECISION, a * b)
+        }
     }
 
     fn max(a: &Self, b: &Self) -> Self {
@@ -614,6 +637,14 @@ impl SemiringItemType for Float {
 
     fn type_to_str() -> &'static str {
         "float"
+    }
+
+    fn approx_eq(a: &Self, b: &Self) -> bool {
+        if a == b {
+            return true;
+        }
+        let (x, y) = (a.to_f64(), b.to_f64());
+        x.is_finite() && y.is_finite() && (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0)
     }
 }
 
@@ -794,5 +825,40 @@ mod tests {
         assert!(Semiring::<SemiringInteger>::new(sum_monoid(), sum_monoid())
             .check_semiring()
             .is_err());
+    }
+
+    #[test]
+    fn test_check_rejects_product_as_sum() {
+        fn non_semirings<T: SemiringItemType>() -> Vec<Semiring<T>> {
+            vec![
+                Semiring::new(product_monoid(), product_monoid()),
+                Semiring::new(product_monoid(), min_monoid()),
+                Semiring::new(product_monoid(), max_monoid()),
+            ]
+        }
+        for s in non_semirings::<SemiringInteger>() {
+            assert!(s.check_semiring().is_err(), "{s}");
+        }
+        for s in non_semirings::<Float>() {
+            assert!(s.check_semiring().is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn test_check_accepts_log_semirings() {
+        for base in [std::f64::consts::E, 10.0, 2.0, 3.0, 1.5, 7.0] {
+            let op = move |a: &Float, b: &Float| {
+                let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+                if lo.is_infinite() {
+                    return hi.clone();
+                }
+                let ln_base = Float::with_val(FLOAT_PRECISION, base).ln();
+                let gap = Float::with_val(FLOAT_PRECISION, lo - hi) * &ln_base;
+                hi + gap.exp().ln_1p() / &ln_base
+            };
+            let log_sum = Monoid::new(Box::new(op), Float::minus_infinity(), "log-sum");
+            let s = Semiring::new(log_sum, sum_monoid());
+            assert!(s.check_semiring().is_ok(), "base {base}");
+        }
     }
 }

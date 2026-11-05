@@ -261,7 +261,7 @@ where
             Node::True => self.semiring.product_identity().clone(),
             Node::False => self.semiring.sum_identity().clone(),
         };
-        if index == NodeIndex::from(0) && !self.semiring.is_sum_identity(&n) {
+        if index == NodeIndex::from(0) {
             n = self.semiring.product(&n, root_free_vars_weight);
         }
         n_models[usize::from(index)] = Some(n);
@@ -603,5 +603,60 @@ mod tests {
             vec![Literal::from(-1), Literal::from(-2)],
         )));
         assert_eq!(counter.global_count(), &Float::minus_infinity());
+    }
+
+    fn float_count(
+        instance: &str,
+        sum: semiring::Monoid<Float>,
+        weights: &[(isize, f64)],
+        assumptions: &[isize],
+    ) -> Float {
+        let ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
+        let mut w = vec![None; ddnnf.n_vars() << 1];
+        for (l, x) in weights {
+            w[Literal::from(*l).into_usize()] = Some(Float::with_val(53, *x));
+        }
+        let mut counter = ModelCounter::<Float>::new(&ddnnf, false);
+        counter
+            .set_semiring(Semiring::new(sum, semiring::product_monoid()))
+            .unwrap();
+        counter.set_weights(w).unwrap();
+        if !assumptions.is_empty() {
+            let a = assumptions.iter().map(|l| Literal::from(*l)).collect();
+            counter.set_assumptions(Rc::new(Assumptions::new(ddnnf.n_vars(), a)));
+        }
+        counter.global_count().clone()
+    }
+
+    #[test]
+    fn test_float_zero_weight_on_edge_to_false() {
+        const INSTANCE: &str = "o 1 0\nf 2 0\n1 2 1 0\n";
+        let min = float_count(INSTANCE, semiring::min_monoid(), &[(1, 0.)], &[]);
+        assert_eq!(min, Float::plus_infinity());
+        let max = float_count(INSTANCE, semiring::max_monoid(), &[(1, 0.)], &[]);
+        assert_eq!(max, Float::minus_infinity());
+    }
+
+    #[test]
+    fn test_float_zero_weight_free_var_on_falsified_edge() {
+        const INSTANCE: &str = "o 1 0\nt 2 0\no 3 0\n1 3 -1 0\n1 2 1 0\n3 2 2 0\n3 2 -2 0\n";
+        let min = float_count(INSTANCE, semiring::min_monoid(), &[(2, 0.)], &[-1]);
+        assert_eq!(min, Float::zero());
+        let max = float_count(
+            INSTANCE,
+            semiring::max_monoid(),
+            &[(2, 0.), (-2, 0.)],
+            &[-1],
+        );
+        assert_eq!(max, Float::zero());
+    }
+
+    #[test]
+    fn test_float_zero_weight_free_var_on_edge_to_false() {
+        const INSTANCE: &str = "o 1 0\nt 2 0\nf 3 0\no 4 0\n1 4 -1 0\n1 3 1 0\n4 2 2 0\n4 2 -2 0\n";
+        let min = float_count(INSTANCE, semiring::min_monoid(), &[(2, 0.)], &[]);
+        assert_eq!(min, Float::zero());
+        let max = float_count(INSTANCE, semiring::max_monoid(), &[(2, 0.), (-2, 0.)], &[]);
+        assert_eq!(max, Float::zero());
     }
 }

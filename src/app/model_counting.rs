@@ -3,7 +3,7 @@ use anyhow::{anyhow, Context, Result};
 use clap::{App, AppSettings, Arg, ArgMatches, SubCommand};
 use decdnnf_rs::{
     semiring::{self, SemiringItemType},
-    Literal, ModelCounter, Semiring, SemiringInteger, SemiringJSON,
+    Literal, ModelCounter, Monoid, Semiring, SemiringInteger, SemiringJSON,
 };
 use log::info;
 use rustc_hash::FxHashMap;
@@ -43,13 +43,13 @@ impl<'a> super::command::Command<'a> for Command {
         if arg_matches.is_present(ARG_SEMIRING) {
             let semiring_json = read_semiring(arg_matches).context("while reading the semiring")?;
             if semiring_json.is_integer_number_type() {
-                let semiring = semiring_json.semiring_integer();
+                let semiring = semiring_json.semiring(&monoid_fn)?;
                 let weights = semiring_json
                     .weights_integer()
                     .context("while reading the weights from the semiring file")?;
                 execute_for_semiring(arg_matches, semiring, weights)
             } else if semiring_json.is_float_number_type() {
-                let semiring = semiring_json.semiring_float();
+                let semiring = semiring_json.semiring(&monoid_fn)?;
                 let weights = semiring_json
                     .weights_float()
                     .context("while reading the weights from the semiring file")?;
@@ -65,6 +65,19 @@ impl<'a> super::command::Command<'a> for Command {
             )
         }
     }
+}
+
+fn monoid_fn<T>(s: &str) -> Result<Monoid<T>>
+where
+    T: SemiringItemType,
+{
+    Ok(match s {
+        "+" | "sum" => semiring::sum_monoid(),
+        "*" | "product" => semiring::product_monoid(),
+        "min" => semiring::min_monoid(),
+        "max" => semiring::max_monoid(),
+        s => return Err(anyhow!(r#"no such semiring: "{s}""#)),
+    })
 }
 
 fn read_semiring(arg_matches: &ArgMatches<'_>) -> Result<SemiringJSON> {

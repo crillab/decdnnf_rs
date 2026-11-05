@@ -1,4 +1,4 @@
-use crate::{Literal, Monoid, Semiring, SemiringInteger};
+use crate::{semiring::SemiringItemType, Literal, Monoid, Semiring, SemiringInteger};
 use anyhow::{anyhow, Context, Result};
 use rug::{Float, Integer};
 use rustc_hash::FxHashMap;
@@ -26,17 +26,17 @@ use std::num::NonZeroIsize;
 /// ```
 ///
 /// The `number_type` field is a string, either `"integer"` or `"float"` (case
-/// insensitive). The `sum_op` and `product_op` fields are strings parsed by
-/// [`Monoid::try_from`]. The `weights` field is optional and maps literals
-/// (given as non-zero signed integers) to numeric weights.
+/// insensitive). The `sum_op` and `product_op` fields are strings describing
+/// the two operations; they are interpreted by the caller-supplied function
+/// passed to [`semiring`](SemiringJSON::semiring) (typically `"+"/"sum"`,
+/// `"*"/"product"`, `"min"` or `"max"`). The `weights` field is optional and
+/// maps literals (given as non-zero signed integers) to numeric weights.
 #[derive(Deserialize)]
 pub struct SemiringJSON {
     #[serde(deserialize_with = "deserialize_number_type")]
     number_type: SemiringItemTypeEnum,
-    #[serde(deserialize_with = "deserialize_monoid")]
-    sum_op: Monoid,
-    #[serde(deserialize_with = "deserialize_monoid")]
-    product_op: Monoid,
+    sum_op: String,
+    product_op: String,
     weights: Option<FxHashMap<NonZeroIsize, Number>>,
 }
 
@@ -47,35 +47,28 @@ impl SemiringJSON {
         self.number_type == SemiringItemTypeEnum::Integer
     }
 
-    /// Builds a [`Semiring`] over [`SemiringInteger`] from this description.
+    /// Builds a [`Semiring`] over the item type `T` from this description,
+    /// using `monoid_fn` to turn the `sum_op` and `product_op` strings into
+    /// [`Monoid`]s.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the semiring does not operate on integers, i.e. if
-    /// [`is_integer_number_type`](SemiringJSON::is_integer_number_type) is
-    /// `false`.
-    #[must_use]
-    pub fn semiring_integer(&self) -> Semiring<SemiringInteger> {
-        assert!(self.is_integer_number_type());
-        Semiring::new(self.sum_op.clone(), self.product_op.clone())
+    /// Returns an error if `monoid_fn` rejects either operation string.
+    pub fn semiring<T>(&self, monoid_fn: &dyn Fn(&str) -> Result<Monoid<T>>) -> Result<Semiring<T>>
+    where
+        T: SemiringItemType,
+    {
+        let ctx = "while creating a semiring from a string";
+        Ok(Semiring::new(
+            monoid_fn(&self.sum_op).context(ctx)?,
+            monoid_fn(&self.product_op).context(ctx)?,
+        ))
     }
 
     /// Returns whether the semiring operates on float values.
     #[must_use]
     pub fn is_float_number_type(&self) -> bool {
         self.number_type == SemiringItemTypeEnum::Float
-    }
-
-    /// Builds a [`Semiring`] over [`Float`] from this description.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the semiring does not operate on floats, i.e. if
-    /// [`is_float_number_type`](SemiringJSON::is_float_number_type) is `false`.
-    #[must_use]
-    pub fn semiring_float(&self) -> Semiring<Float> {
-        assert!(self.is_float_number_type());
-        Semiring::new(self.sum_op.clone(), self.product_op.clone())
     }
 
     /// Returns the per-literal weights as integer values.
@@ -170,24 +163,6 @@ where
     }
 }
 
-/// Deserializes a [`Monoid`] from a string.
-///
-/// Delegates to [`Monoid::try_from`] and reports a deserialization error for
-/// unrecognised operators.
-fn deserialize_monoid<'de, D>(deserializer: D) -> Result<Monoid, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let s = String::deserialize(deserializer)?;
-    if let Ok(m) = Monoid::try_from(s.as_str()) {
-        Ok(m)
-    } else {
-        Err(serde::de::Error::custom(format!(
-            r#"unknown operator "{s}""#
-        )))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +195,19 @@ mod tests {
         assert!(!s.is_integer_number_type());
     }
 
+    fn monoid_fn<T>(s: &str) -> Result<Monoid<T>>
+    where
+        T: SemiringItemType,
+    {
+        Ok(match s {
+            "+" | "sum" => crate::core::semiring::sum_monoid(),
+            "*" | "product" => crate::core::semiring::product_monoid(),
+            "min" => crate::core::semiring::min_monoid(),
+            "max" => crate::core::semiring::max_monoid(),
+            _ => return Err(anyhow!("unknown op")),
+        })
+    }
+
     #[test]
     fn semiring_integer_uses_given_monoids() {
         let s = parse(json!({
@@ -227,7 +215,7 @@ mod tests {
             "sum_op": "sum",
             "product_op": "product",
         }));
-        let sr = s.semiring_integer();
+        let sr = s.semiring(&monoid_fn).unwrap();
         let a = SemiringInteger::from(Integer::from(2));
         let b = SemiringInteger::from(Integer::from(3));
         assert_eq!(sr.sum(&a, &b), SemiringInteger::from(Integer::from(5)));
@@ -241,7 +229,7 @@ mod tests {
             "sum_op": "sum",
             "product_op": "max",
         }));
-        let sr = s.semiring_float();
+        let sr = s.semiring(&monoid_fn).unwrap();
         let a = Float::with_val(53, 2.5);
         let b = Float::with_val(53, 4.0);
         assert_eq!(sr.sum(&a, &b), Float::with_val(53, 6.5));
@@ -280,40 +268,10 @@ mod tests {
     }
 
     #[test]
-    fn semiring_integer_panics_on_float_type() {
-        let s = parse(json!({
-            "number_type": "float",
-            "sum_op": "sum",
-            "product_op": "product",
-        }));
-        assert!(std::panic::catch_unwind(|| s.semiring_integer()).is_err());
-    }
-
-    #[test]
-    fn semiring_float_panics_on_integer_type() {
-        let s = parse(json!({
-            "number_type": "integer",
-            "sum_op": "sum",
-            "product_op": "product",
-        }));
-        assert!(std::panic::catch_unwind(|| s.semiring_float()).is_err());
-    }
-
-    #[test]
     fn rejects_unknown_number_type() {
         let err = serde_json::from_value::<SemiringJSON>(json!({
             "number_type": "bogus",
             "sum_op": "sum",
-            "product_op": "product",
-        }));
-        assert!(err.is_err());
-    }
-
-    #[test]
-    fn rejects_unknown_operator() {
-        let err = serde_json::from_value::<SemiringJSON>(json!({
-            "number_type": "integer",
-            "sum_op": "bogus",
             "product_op": "product",
         }));
         assert!(err.is_err());
@@ -326,7 +284,7 @@ mod tests {
             "sum_op": "+",
             "product_op": "*",
         }));
-        let sr = s.semiring_integer();
+        let sr = s.semiring(&monoid_fn).unwrap();
         let a = SemiringInteger::from(Integer::from(10));
         let b = SemiringInteger::from(Integer::from(4));
         assert_eq!(sr.sum(&a, &b), SemiringInteger::from(Integer::from(14)));

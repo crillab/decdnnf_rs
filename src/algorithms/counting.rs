@@ -156,19 +156,19 @@ where
                         match self.assumptions.as_ref().and_then(|a| a[l.var_index()]) {
                             Some(b) if b == l.polarity() => self.weights[l.into_usize()]
                                 .as_ref()
-                                .unwrap_or(&product_identity)
+                                .unwrap_or(product_identity)
                                 .clone(),
                             Some(_) => self.weights[l.flip().into_usize()]
                                 .as_ref()
-                                .unwrap_or(&product_identity)
+                                .unwrap_or(product_identity)
                                 .clone(),
                             None => self.semiring.sum(
                                 self.weights[l.into_usize()]
                                     .as_ref()
-                                    .unwrap_or(&product_identity),
+                                    .unwrap_or(product_identity),
                                 self.weights[l.flip().into_usize()]
                                     .as_ref()
-                                    .unwrap_or(&product_identity),
+                                    .unwrap_or(product_identity),
                             ),
                         }
                     }),
@@ -258,8 +258,8 @@ where
                     .zip(or_children_free_vars_weights[usize::from(index)].iter())
                     .map(|(n, w)| self.semiring.product(&n, w)),
             ),
-            Node::True => self.semiring.product_identity(),
-            Node::False => self.semiring.sum_identity(),
+            Node::True => self.semiring.product_identity().clone(),
+            Node::False => self.semiring.sum_identity().clone(),
         };
         if index == NodeIndex::from(0) && !self.semiring.is_sum_identity(&n) {
             n = self.semiring.product(&n, root_free_vars_weight);
@@ -302,7 +302,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{D4Reader, DecisionDNNFReader, Monoid, SemiringInteger};
+    use crate::{semiring, D4Reader, DecisionDNNFReader, SemiringInteger};
     use rug::{Float, Integer};
 
     fn assert_counts(
@@ -505,7 +505,7 @@ mod tests {
     fn test_max_min() {
         let instance = "a 1 0\no 2 0\nt 3 0\n1 2 0\n2 3 -1 0\n2 3 1 0\n";
         let ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
-        let semiring = Semiring::new(Monoid::Max, Monoid::Min);
+        let semiring = Semiring::new(semiring::max_monoid(), semiring::min_monoid());
         let mut counter = ModelCounter::<SemiringInteger>::new(&ddnnf, false);
         counter.set_semiring(semiring).unwrap();
         let weights = vec![
@@ -560,7 +560,10 @@ mod tests {
         let weights = vec![Some(Float::zero()), Some(Float::zero())];
         counter.set_weights(weights).unwrap();
         counter
-            .set_semiring(Semiring::new(Monoid::Min, Monoid::Product))
+            .set_semiring(Semiring::new(
+                semiring::min_monoid(),
+                semiring::product_monoid(),
+            ))
             .unwrap();
         assert_eq!(counter.global_count(), &Float::plus_infinity());
     }
@@ -573,7 +576,10 @@ mod tests {
         let weights = vec![None, None, None, Some(Float::zero())];
         counter.set_weights(weights).unwrap();
         counter
-            .set_semiring(Semiring::new(Monoid::Max, Monoid::Product))
+            .set_semiring(Semiring::new(
+                semiring::max_monoid(),
+                semiring::product_monoid(),
+            ))
             .unwrap();
         counter.set_assumptions(Rc::new(Assumptions::new(2, vec![Literal::from(-1)])));
         assert_eq!(counter.global_count(), &Float::minus_infinity());
@@ -587,7 +593,10 @@ mod tests {
         let weights = vec![None, None, None, Some(Float::zero())];
         counter.set_weights(weights).unwrap();
         counter
-            .set_semiring(Semiring::new(Monoid::Max, Monoid::Product))
+            .set_semiring(Semiring::new(
+                semiring::max_monoid(),
+                semiring::product_monoid(),
+            ))
             .unwrap();
         counter.set_assumptions(Rc::new(Assumptions::new(
             2,

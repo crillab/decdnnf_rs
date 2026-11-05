@@ -15,7 +15,6 @@ use anyhow::{anyhow, Context, Result};
 use rug::{float::Special, Float, Integer};
 use std::{
     fmt::{Debug, Display},
-    marker::PhantomData,
     ops::{Add, Mul},
 };
 
@@ -39,9 +38,8 @@ pub struct Semiring<T>
 where
     T: SemiringItemType,
 {
-    _t: PhantomData<T>,
-    sum: Monoid,
-    product: Monoid,
+    sum: Monoid<T>,
+    product: Monoid<T>,
 }
 
 impl<T> Semiring<T>
@@ -50,12 +48,8 @@ where
 {
     /// Creates a new semiring given its two monoids.
     #[must_use]
-    pub fn new(sum: Monoid, product: Monoid) -> Self {
-        Self {
-            _t: PhantomData,
-            sum,
-            product,
-        }
+    pub fn new(sum: Monoid<T>, product: Monoid<T>) -> Self {
+        Self { sum, product }
     }
 
     /// Combines two values using the sum operation.
@@ -65,7 +59,7 @@ where
 
     /// Returns the identity element for [`sum`](Semiring::sum).
     #[must_use]
-    pub fn sum_identity(&self) -> T {
+    pub fn sum_identity(&self) -> &T {
         self.sum.neutral()
     }
 
@@ -81,7 +75,7 @@ where
 
     /// Returns the identity element for [`product`](Semiring::product).
     #[must_use]
-    pub fn product_identity(&self) -> T {
+    pub fn product_identity(&self) -> &T {
         self.product.neutral()
     }
 
@@ -116,18 +110,18 @@ where
         {
             return Err(anyhow!("product is not distributive over sum (right)")).context(ctx);
         }
-        if self.product(&three, &self.sum_identity()) != self.sum_identity() {
+        if &self.product(&three, self.sum_identity()) != self.sum_identity() {
             return Err(anyhow!("sum neutral does not annihilate product (right)")).context(ctx);
         }
 
-        if self.product(&self.sum_identity(), &three) != self.sum_identity() {
+        if &self.product(self.sum_identity(), &three) != self.sum_identity() {
             return Err(anyhow!("sum neutral does not annihilate product (left)")).context(ctx);
         }
         Ok(())
     }
 }
 
-fn check_monoid<T>(monoid: &Monoid) -> Result<()>
+fn check_monoid<T>(monoid: &Monoid<T>) -> Result<()>
 where
     T: SemiringItemType,
 {
@@ -139,7 +133,7 @@ where
     if monoid.op(&monoid.op(&two, &three), &four) != monoid.op(&two, &monoid.op(&three, &four)) {
         return Err(anyhow!("monoid function is not associative")).context(ctx);
     }
-    if monoid.op(&three, &monoid.neutral()) != three {
+    if monoid.op(&three, monoid.neutral()) != three {
         return Err(anyhow!("monoid neutral is incorrect")).context(ctx);
     }
     Ok(())
@@ -154,8 +148,8 @@ where
             f,
             "({}, {}, {})",
             T::type_to_str(),
-            self.sum.display::<T>(),
-            self.product.display::<T>()
+            self.sum.display(),
+            self.product.display()
         )
     }
 }
@@ -170,7 +164,7 @@ where
     I: IntoIterator<Item = T>,
     T: SemiringItemType,
 {
-    let mut result = semiring.sum_identity();
+    let mut result = semiring.sum_identity().clone();
     for t in iter {
         result = semiring.sum(&result, &t);
     }
@@ -187,7 +181,7 @@ where
     T: SemiringItemType,
     T: 'a,
 {
-    let mut result = semiring.sum_identity();
+    let mut result = semiring.sum_identity().clone();
     for t in iter {
         result = semiring.sum(&result, t);
     }
@@ -204,7 +198,7 @@ where
     I: IntoIterator<Item = T>,
     T: SemiringItemType,
 {
-    let mut result = semiring.product_identity();
+    let mut result = semiring.product_identity().clone();
     for t in iter {
         result = semiring.product(&result, &t);
     }
@@ -222,7 +216,7 @@ where
     T: SemiringItemType,
     T: 'a,
 {
-    let mut result = semiring.product_identity();
+    let mut result = semiring.product_identity().clone();
     for t in iter {
         result = semiring.product(&result, t);
     }
@@ -241,11 +235,13 @@ where
     T: SemiringItemType,
 {
     Semiring {
-        _t: PhantomData,
-        sum: Monoid::Sum,
-        product: Monoid::Product,
+        sum: sum_monoid(),
+        product: product_monoid(),
     }
 }
+
+/// The type of the binary operation held by a [`Monoid`].
+pub type MonoidOpType<T> = dyn Fn(&T, &T) -> T;
 
 /// A monoid, used to describe one of the two operations of a [`Semiring`].
 ///
@@ -255,107 +251,120 @@ where
 /// [`neutral`](Monoid::neutral), which is used as the operation's
 /// `sum_identity` or `product_identity` respectively.
 ///
-/// The variants select which operation of the [`SemiringItemType`] the monoid
-/// uses:
-///
-/// * [`Sum`](Monoid::Sum), with neutral `T::zero()`, is used for additions.
-/// * [`Product`](Monoid::Product), with neutral `T::one()`, is used for
-///   multiplications.
-/// * [`Min`](Monoid::Min), with neutral `T::plus_infinity()`, takes the
-///   minimum of two values.
-/// * [`Max`](Monoid::Max), with neutral `T::minus_infinity()`, takes the
-///   maximum of two values.
-///
-/// The [`Min`](Monoid::Min) and [`Max`](Monoid::Max) monoids make it possible
-/// to build semirings that compute quantities such as the minimum or maximum
-/// weight of a model instead of counting them.
-#[derive(Clone)]
-pub enum Monoid {
-    /// Sums two values.
-    Sum,
-    /// Multiplies two values.
-    Product,
-    /// Takes the minimum of two values.
-    Min,
-    /// Takes the maximum of two values.
-    Max,
+/// The constructors [`sum_monoid`], [`product_monoid`], [`min_monoid`] and
+/// [`max_monoid`] build the standard monoids over a given
+/// [`SemiringItemType`]. The [`min_monoid`] and [`max_monoid`] monoids make it
+/// possible to build semirings that compute quantities such as the minimum or
+/// maximum weight of a model instead of counting them.
+pub struct Monoid<T>
+where
+    T: SemiringItemType,
+{
+    op: Box<MonoidOpType<T>>,
+    neutral: T,
+    display: &'static str,
 }
 
-impl Monoid {
-    /// Combines two values using this monoid's binary operation.
-    pub fn op<T>(&self, a: &T, b: &T) -> T
-    where
-        T: SemiringItemType,
-    {
-        match self {
-            Monoid::Sum => T::sum(a, b),
-            Monoid::Product => T::product(a, b),
-            Monoid::Min => T::min(a, b),
-            Monoid::Max => T::max(a, b),
+impl<T> Monoid<T>
+where
+    T: SemiringItemType,
+{
+    /// Creates a new monoid from its binary operation, neutral element and a
+    /// textual representation of the operation.
+    ///
+    /// The `display` string is used by [`display`](Monoid::display) to render
+    /// the monoid as `<operator>`. Consider using the constructors
+    /// [`sum_monoid`], [`product_monoid`], [`min_monoid`] and [`max_monoid`]
+    /// instead, which build the standard monoids with the correct neutral
+    /// elements.
+    #[must_use]
+    pub fn new(op: Box<MonoidOpType<T>>, neutral: T, display: &'static str) -> Self {
+        Self {
+            op,
+            neutral,
+            display,
         }
+    }
+
+    /// Combines two values using this monoid's binary operation.
+    pub fn op(&self, a: &T, b: &T) -> T {
+        (self.op)(a, b)
     }
 
     /// Returns the identity element of this monoid's binary operation.
     #[must_use]
-    pub fn neutral<T>(&self) -> T
-    where
-        T: SemiringItemType,
-    {
-        match self {
-            Monoid::Sum => T::zero(),
-            Monoid::Product => T::one(),
-            Monoid::Min => T::plus_infinity(),
-            Monoid::Max => T::minus_infinity(),
-        }
+    pub fn neutral(&self) -> &T {
+        &self.neutral
     }
 
-    fn is_neutral<T>(&self, t: &T) -> bool
-    where
-        T: SemiringItemType,
-    {
-        match self {
-            Monoid::Sum => t.is_zero(),
-            Monoid::Product => t.is_one(),
-            Monoid::Min => t.is_plus_infinity(),
-            Monoid::Max => t.is_minus_infinity(),
-        }
+    /// Returns `true` iff the passed element is the identity element of this
+    /// monoid's binary operation.
+    #[must_use]
+    pub fn is_neutral(&self, t: &T) -> bool {
+        &self.neutral == t
     }
 
-    fn display<T>(&self) -> String
-    where
-        T: SemiringItemType,
-    {
-        let op = match self {
-            Monoid::Sum => "+",
-            Monoid::Product => "*",
-            Monoid::Min => "min",
-            Monoid::Max => "max",
-        };
-        format!("({op}, {})", self.neutral::<T>())
+    /// Returns a textual representation of this monoid, in the form
+    /// `(<operator>, <neutral>)`.
+    #[must_use]
+    pub fn display(&self) -> String {
+        format!("({}, {})", self.display, self.neutral())
     }
 }
 
-impl TryFrom<&str> for Monoid {
-    type Error = anyhow::Error;
+/// Builds the monoid whose binary operation is addition and whose neutral
+/// element is `T::zero()`.
+#[must_use]
+pub fn sum_monoid<T>() -> Monoid<T>
+where
+    T: SemiringItemType,
+{
+    Monoid {
+        op: Box::new(|a, b| T::sum(a, b)),
+        neutral: T::zero(),
+        display: "+",
+    }
+}
 
-    /// Parses a monoid from a string.
-    ///
-    /// Accepts `"+"` or `"sum"` for [`Sum`](Monoid::Sum), `"*"` or
-    /// `"product"` for [`Product`](Monoid::Product), `"min"` for
-    /// [`Min`](Monoid::Min) and `"max"` for [`Max`](Monoid::Max).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the string does not match any of the recognised
-    /// monoids.
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "+" | "sum" => Ok(Monoid::Sum),
-            "*" | "product" => Ok(Monoid::Product),
-            "min" => Ok(Monoid::Min),
-            "max" => Ok(Monoid::Max),
-            _ => Err(anyhow!(r#"unknown operator "{value}""#)),
-        }
+/// Builds the monoid whose binary operation is multiplication and whose
+/// neutral element is `T::one()`.
+#[must_use]
+pub fn product_monoid<T>() -> Monoid<T>
+where
+    T: SemiringItemType,
+{
+    Monoid {
+        op: Box::new(|a, b| T::product(a, b)),
+        neutral: T::one(),
+        display: "*",
+    }
+}
+
+/// Builds the monoid whose binary operation takes the minimum of two values
+/// and whose neutral element is `T::plus_infinity()`.
+#[must_use]
+pub fn min_monoid<T>() -> Monoid<T>
+where
+    T: SemiringItemType,
+{
+    Monoid {
+        op: Box::new(|a, b| T::min(a, b)),
+        neutral: T::plus_infinity(),
+        display: "min",
+    }
+}
+
+/// Builds the monoid whose binary operation takes the maximum of two values
+/// and whose neutral element is `T::minus_infinity()`.
+#[must_use]
+pub fn max_monoid<T>() -> Monoid<T>
+where
+    T: SemiringItemType,
+{
+    Monoid {
+        op: Box::new(|a, b| T::max(a, b)),
+        neutral: T::minus_infinity(),
+        display: "max",
     }
 }
 
@@ -629,14 +638,14 @@ mod tests {
 
     #[test]
     fn natural_identities() {
-        let s = counting_semiring();
-        let id: SemiringInteger = s.sum_identity();
+        let s = counting_semiring::<SemiringInteger>();
+        let id: SemiringInteger = s.sum_identity().clone();
         assert_eq!(id, SemiringInteger::zero());
-        let one: SemiringInteger = s.product_identity();
+        let one: SemiringInteger = s.product_identity().clone();
         assert_eq!(one, SemiringInteger::one());
-        assert_eq!(s.sum(&semiring_int(7), &s.sum_identity()), semiring_int(7));
+        assert_eq!(s.sum(&semiring_int(7), s.sum_identity()), semiring_int(7));
         assert_eq!(
-            s.product(&semiring_int(7), &s.product_identity()),
+            s.product(&semiring_int(7), s.product_identity()),
             semiring_int(7)
         );
     }
@@ -652,7 +661,7 @@ mod tests {
     fn iter_sum_empty_is_identity() {
         let s = counting_semiring();
         let items: Vec<SemiringInteger> = Vec::new();
-        assert_eq!(iter_sum(&s, items), s.sum_identity());
+        assert_eq!(iter_sum(&s, items), s.sum_identity().clone());
     }
 
     #[test]
@@ -673,7 +682,7 @@ mod tests {
     fn iter_product_empty_is_identity() {
         let s = counting_semiring();
         let items: Vec<SemiringInteger> = Vec::new();
-        assert_eq!(iter_product(&s, items), s.product_identity());
+        assert_eq!(iter_product(&s, items), s.product_identity().clone());
     }
 
     #[test]
@@ -761,10 +770,10 @@ mod tests {
 
     #[test]
     fn float_semiring_identities() {
-        let s = counting_semiring();
-        let id: Float = s.sum_identity();
+        let s = counting_semiring::<Float>();
+        let id: Float = s.sum_identity().clone();
         assert_eq!(id, Float::zero());
-        let one: Float = s.product_identity();
+        let one: Float = s.product_identity().clone();
         assert_eq!(one, Float::one());
         assert_eq!(
             Float::plus_infinity(),
@@ -782,7 +791,7 @@ mod tests {
             .check_semiring()
             .is_ok());
         assert!(counting_semiring::<Float>().check_semiring().is_ok());
-        assert!(Semiring::<SemiringInteger>::new(Monoid::Sum, Monoid::Sum)
+        assert!(Semiring::<SemiringInteger>::new(sum_monoid(), sum_monoid())
             .check_semiring()
             .is_err());
     }

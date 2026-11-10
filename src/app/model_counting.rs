@@ -119,6 +119,7 @@ where
     if let Some(a) = assumptions {
         model_counter.set_assumptions(Rc::new(a));
     }
-    println!("{}", model_counter.global_count());
+    let global_count = common::log_time_for_step("model counting", || model_counter.global_count());
+    println!("{global_count}");
     Ok(())
 }

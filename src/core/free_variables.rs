@@ -263,7 +263,7 @@ mod tests {
             vec![vec![]] as Vec<Vec<(usize, usize)>>,
             free_vars.or_free_vars.indices_and_lengths
         );
-        assert!(free_vars.or_free_vars.data.is_empty());
+        assert_eq!(free_vars.or_free_vars.data, [] as [Literal; 0]);
     }
 
     #[test]
@@ -279,7 +279,7 @@ mod tests {
             vec![vec![(0_usize, 0_usize)], vec![]],
             free_vars.or_free_vars.indices_and_lengths
         );
-        assert!(free_vars.or_free_vars.data.is_empty());
+        assert_eq!(free_vars.or_free_vars.data, [] as [Literal; 0]);
     }
 
     #[test]
@@ -298,7 +298,7 @@ mod tests {
             vec![vec![(0_usize, 0_usize)], vec![]],
             free_vars.or_free_vars.indices_and_lengths
         );
-        assert!(free_vars.or_free_vars.data.is_empty());
+        assert_eq!(free_vars.or_free_vars.data, [] as [Literal; 0]);
         let free_vars_with_assumptions =
             free_vars.apply_assumptions(&Assumptions::new(3, vec![Literal::from(-1)]));
         assert_eq!(
@@ -309,7 +309,10 @@ mod tests {
             vec![vec![(0_usize, 0_usize)], vec![]],
             free_vars_with_assumptions.or_free_vars.indices_and_lengths
         );
-        assert!(free_vars_with_assumptions.or_free_vars.data.is_empty());
+        assert_eq!(
+            free_vars_with_assumptions.or_free_vars.data,
+            [] as [Literal; 0]
+        );
     }
 
     #[test]
@@ -321,7 +324,7 @@ mod tests {
                 1 2 1 -3 0";
         let ddnnf = D4Reader::default().read(instance.as_bytes()).unwrap();
         let free_vars = ddnnf.free_vars();
-        assert!(free_vars.root_free_vars().is_empty());
+        assert_eq!(free_vars.root_free_vars(), []);
         assert_eq!(
             vec![vec![(0_usize, 1_usize), (1_usize, 1_usize)], vec![]],
             free_vars.or_free_vars.indices_and_lengths
@@ -332,7 +335,7 @@ mod tests {
         );
         let free_vars_with_assumptions =
             free_vars.apply_assumptions(&Assumptions::new(3, vec![Literal::from(-2)]));
-        assert!(free_vars_with_assumptions.root_free_vars().is_empty());
+        assert_eq!(free_vars_with_assumptions.root_free_vars(), []);
         assert_eq!(
             vec![vec![(0_usize, 1_usize), (1_usize, 0_usize)], vec![]],
             free_vars_with_assumptions.or_free_vars.indices_and_lengths

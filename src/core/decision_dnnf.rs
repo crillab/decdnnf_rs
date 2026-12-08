@@ -60,6 +60,7 @@ impl Literal {
     }
 
     /// Returns the internal representation of the literal, in which LSB gives the sign while other bits encode the variable index.
+    #[must_use]
     pub fn into_usize(self) -> usize {
         self.0
     }

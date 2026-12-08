@@ -94,10 +94,8 @@ impl<'a> AppHelper<'a> {
         T: Into<OsString> + Clone,
     {
         if let Err(e) = self.execute_app(args) {
-            error!("an error occurred: {}", e);
-            e.chain()
-                .skip(1)
-                .for_each(|err| error!("caused by: {}", err));
+            error!("an error occurred: {e}");
+            e.chain().skip(1).for_each(|err| error!("caused by: {err}"));
             std::process::exit(1);
         }
     }

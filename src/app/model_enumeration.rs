@@ -146,11 +146,8 @@ where
 
 pub(crate) fn write_summary_for(compact_display: bool, n_enumerated: &Integer, n_models: &Integer) {
     if compact_display {
-        info!(
-            "enumerated {} compact models corresponding to {} models",
-            n_enumerated, n_models
-        );
+        info!("enumerated {n_enumerated} compact models corresponding to {n_models} models");
     } else {
-        info!("enumerated {} models", n_enumerated);
+        info!("enumerated {n_enumerated} models");
     }
 }

@@ -107,7 +107,10 @@ pub(crate) fn read_input_ddnnf(arg_matches: &ArgMatches<'_>) -> Result<DecisionD
 
 pub(crate) fn read_input_ddnnf_step(arg_matches: &ArgMatches<'_>) -> Result<DecisionDNNF> {
     let input_file_canonicalized = realpath_from_arg(arg_matches, ARG_INPUT)?;
-    info!("reading input file {:?}", input_file_canonicalized);
+    info!(
+        "reading input file {:?}",
+        input_file_canonicalized.display()
+    );
     let file_reader = BufReader::new(File::open(input_file_canonicalized)?);
     let mut reader: Box<dyn DecisionDNNFReader<BufReader<File>>> =
         match arg_matches.value_of(ARG_INPUT_FORMAT).unwrap() {
@@ -150,7 +153,7 @@ pub(crate) fn read_input_cnf(arg_matches: &ArgMatches<'_>) -> Result<CNFFormula>
 
 pub(crate) fn read_input_cnf_step(arg_matches: &ArgMatches<'_>) -> Result<CNFFormula> {
     let input_file_canonicalized = realpath_from_arg(arg_matches, ARG_INPUT_CNF)?;
-    info!("reading input file {:?}", input_file_canonicalized);
+    info!("reading input file {}", input_file_canonicalized.display());
     let file_reader = BufReader::new(File::open(input_file_canonicalized)?);
     let cnf = DimacsCNFReader::read(file_reader).context("while parsing the input CNF")?;
     info!("number of variables: {}", cnf.n_vars());
@@ -218,8 +221,10 @@ pub(crate) fn create_output_file_writer(arg_matches: &ArgMatches<'_>) -> Result<
             File::create_new(output).context("while creating output file")?
         };
         info!(
-            "using {:?} as output file",
-            fs::canonicalize(PathBuf::from(output)).context("while canonicalizing output path")?
+            "using {} as output file",
+            fs::canonicalize(PathBuf::from(output))
+                .context("while canonicalizing output path")?
+                .display()
         );
         Ok(Box::new(output_file))
     } else {

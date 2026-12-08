@@ -197,6 +197,6 @@ and *[Enhancing Query Efficiency for D-DNNF Representations Through Preprocessin
 
 Parts of this work has benefited from the support of the CERADOC project (ANR-25-CE23-3078) of the French National Research Agency,
 including the research papers *[Efficient Minimization of Decision-DNNF Circuits via Semantic Hashing and Provenance Tracking](IJCAI-ECAI 2026, to appear)*
-and *[decdnnf_rs: A framework for Querying d-DNNF](SAT 2026, to appear)*.
+and *[`decdnnf_rs`: A framework for Querying d-DNNF](SAT 2026, to appear)*.
 
-Please use the SAT 2026 reference to cite decdnnf_rs.
+Please use the SAT 2026 reference to cite `decdnnf_rs`.

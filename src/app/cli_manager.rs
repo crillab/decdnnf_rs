@@ -105,7 +105,7 @@ impl<'a> CliManager<'a> {
             Err(e) => {
                 app_helper::init_logger();
                 info!("{} {}", self.app_name, self.version);
-                Err(anyhow!("{}", e))
+                Err(anyhow!("{e}"))
             }
         }
     }
@@ -116,7 +116,7 @@ impl<'a> CliManager<'a> {
     {
         const HELP_STRINGS: [&str; 3] = ["help", "-h", "--help"];
         fn print_message(message: &WritableString) {
-            message.to_string().split('\n').for_each(|s| info!("{}", s));
+            message.to_string().split('\n').for_each(|s| info!("{s}"));
             info!("");
         }
         fn search_subcommand(commands: &[Box<dyn Command>], subcommand_arg: &str) -> bool {
